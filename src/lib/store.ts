@@ -1,0 +1,442 @@
+"use client";
+
+import { Trip, Player, PlayerRound, Team, NassauMatch } from "@/types";
+import { FOREST_CREEK_NORTH, getCourseById } from "./course-data";
+import { calculateCourseHandicap, generateInviteCode } from "./calculations";
+import { supabase, isSupabaseConfigured } from "./supabase";
+
+const STORAGE_KEY = "friday-boyz-golf-trips";
+
+// ---------- helpers ----------
+function emptyScores(): { hole: number; score: number | null }[] {
+  return Array.from({ length: 18 }, (_, i) => ({ hole: i + 1, score: null }));
+}
+
+function mapTripRow(row: any, players: Player[] = [], rounds: PlayerRound[] = []): Trip {
+  return {
+    id: row.id,
+    name: row.name,
+    startDate: row.start_date || "",
+    endDate: row.end_date || "",
+    courseId: row.course_id || FOREST_CREEK_NORTH.id,
+    selectedTeeId: row.selected_tee_id || "long",
+    buyIn: Number(row.buy_in) || 0,
+    stablefordPct: Number(row.stableford_pct) || 80,
+    skinsPct: Number(row.skins_pct) || 20,
+    placePcts: row.place_pcts || [50, 30, 20],
+    skinValue: 0,
+    selectedGames: row.selected_games || ["stableford", "skins"],
+    inviteCode: row.invite_code,
+    players,
+    rounds,
+    teams: row.teams || [],
+    nassauMatches: row.nassau_matches || [],
+    createdAt: row.created_at || new Date().toISOString(),
+  };
+}
+
+function mapPlayerRow(row: any): Player {
+  return {
+    id: row.id,
+    name: row.name,
+    handicapIndex: Number(row.handicap_index),
+    teeId: row.tee_id,
+    transport: row.transport === "walking" ? "walking" : "riding",
+    courseHandicap: row.course_handicap ?? undefined,
+  };
+}
+
+// ---------- localStorage fallback ----------
+export function loadTripsLocal(): Trip[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    return raw ? JSON.parse(raw) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveTripsLocal(trips: Trip[]) {
+  if (typeof window === "undefined") return;
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(trips));
+}
+
+// ---------- public API ----------
+export async function loadTrips(): Promise<Trip[]> {
+  if (!isSupabaseConfigured) {
+    return loadTripsLocal();
+  }
+
+  const { data: tripRows, error } = await supabase
+    .from("trips")
+    .select("*")
+    .order("created_at", { ascending: false });
+
+  if (error || !tripRows) {
+    console.error("loadTrips", error);
+    return [];
+  }
+
+  const trips: Trip[] = [];
+  for (const row of tripRows) {
+    const { data: playerRows } = await supabase
+      .from("players")
+      .select("*")
+      .eq("trip_id", row.id);
+
+    const players = (playerRows || []).map(mapPlayerRow);
+
+    const { data: scoreRows } = await supabase
+      .from("scores")
+      .select("*")
+      .eq("trip_id", row.id);
+
+    const rounds: PlayerRound[] = players.map((p) => {
+      const scores = emptyScores();
+      (scoreRows || [])
+        .filter((s: any) => s.player_id === p.id)
+        .forEach((s: any) => {
+          const hs = scores.find((x) => x.hole === s.hole);
+          if (hs) hs.score = s.score;
+        });
+      return { playerId: p.id, scores };
+    });
+
+    trips.push(mapTripRow(row, players, rounds));
+  }
+  return trips;
+}
+
+export async function getTrip(id: string): Promise<Trip | undefined> {
+  if (!isSupabaseConfigured) {
+    return loadTripsLocal().find((t) => t.id === id);
+  }
+
+  const { data: row, error } = await supabase
+    .from("trips")
+    .select("*")
+    .eq("id", id)
+    .single();
+
+  if (error || !row) return undefined;
+
+  const { data: playerRows } = await supabase
+    .from("players")
+    .select("*")
+    .eq("trip_id", id);
+
+  const players = (playerRows || []).map(mapPlayerRow);
+
+  const { data: scoreRows } = await supabase
+    .from("scores")
+    .select("*")
+    .eq("trip_id", id);
+
+  const rounds: PlayerRound[] = players.map((p) => {
+    const scores = emptyScores();
+    (scoreRows || [])
+      .filter((s: any) => s.player_id === p.id)
+      .forEach((s: any) => {
+        const hs = scores.find((x) => x.hole === s.hole);
+        if (hs) hs.score = s.score;
+      });
+    return { playerId: p.id, scores };
+  });
+
+  return mapTripRow(row, players, rounds);
+}
+
+export async function getTripByInviteCode(code: string): Promise<Trip | undefined> {
+  if (!isSupabaseConfigured) {
+    return loadTripsLocal().find(
+      (t) => (t as any).inviteCode?.toUpperCase() === code.toUpperCase()
+    );
+  }
+
+  const { data: row, error } = await supabase
+    .from("trips")
+    .select("*")
+    .eq("invite_code", code.toUpperCase())
+    .single();
+
+  if (error || !row) return undefined;
+  return getTrip(row.id);
+}
+
+export async function createTrip(data: {
+  name: string;
+  startDate: string;
+  endDate: string;
+  courseId?: string;
+  selectedTeeId: string;
+  buyIn: number;
+  stablefordPct: number;
+  skinsPct: number;
+  placePcts?: number[];
+  selectedGames?: ("stableford" | "skins" | "nassau")[];
+}): Promise<Trip> {
+  const inviteCode = generateInviteCode();
+  const courseId = data.courseId || FOREST_CREEK_NORTH.id;
+  const selectedGames = (data.selectedGames && data.selectedGames.length > 0
+    ? data.selectedGames
+    : ["stableford", "skins"]) as ("stableford" | "skins" | "nassau")[];
+
+  if (!isSupabaseConfigured) {
+    const trip: Trip = {
+      id: crypto.randomUUID(),
+      name: data.name,
+      startDate: data.startDate,
+      endDate: data.endDate,
+      courseId,
+      selectedTeeId: data.selectedTeeId,
+      buyIn: data.buyIn,
+      stablefordPct: data.stablefordPct,
+      skinsPct: data.skinsPct,
+      placePcts: data.placePcts || [50, 30, 20],
+      skinValue: 0,
+      selectedGames,
+      inviteCode,
+      players: [],
+      rounds: [],
+      createdAt: new Date().toISOString(),
+    };
+    const trips = loadTripsLocal();
+    trips.unshift(trip);
+    saveTripsLocal(trips);
+    return trip;
+  }
+
+  const { data: row, error } = await supabase
+    .from("trips")
+    .insert({
+      name: data.name,
+      start_date: data.startDate || null,
+      end_date: data.endDate || null,
+      course_id: courseId,
+      selected_tee_id: data.selectedTeeId,
+      buy_in: data.buyIn,
+      stableford_pct: data.stablefordPct,
+      skins_pct: data.skinsPct,
+      place_pcts: data.placePcts || [50, 30, 20],
+      selected_games: selectedGames,
+      invite_code: inviteCode,
+    })
+    .select()
+    .single();
+
+  if (error || !row) {
+    console.error("createTrip", error);
+    throw new Error(error?.message || "Failed to create trip");
+  }
+
+  return mapTripRow(row, [], []);
+}
+
+export async function addPlayerToTrip(
+  tripId: string,
+  name: string,
+  handicapIndex: number,
+  teeId?: string,
+  transport: "walking" | "riding" = "riding"
+): Promise<Player | null> {
+  const trip = await getTrip(tripId);
+  if (!trip) return null;
+
+  const playerTeeId = teeId || trip.selectedTeeId;
+  const course = getCourseById(trip.courseId) || FOREST_CREEK_NORTH;
+  const tee = course.tees.find((t) => t.id === playerTeeId);
+  if (!tee) return null;
+
+  const courseHandicap = calculateCourseHandicap(
+    handicapIndex,
+    tee,
+    course.par
+  );
+
+  if (!isSupabaseConfigured) {
+    const player: Player = {
+      id: crypto.randomUUID(),
+      name,
+      handicapIndex,
+      teeId: playerTeeId,
+      transport,
+      courseHandicap,
+    };
+    trip.players.push(player);
+    trip.rounds.push({ playerId: player.id, scores: emptyScores() });
+    const trips = loadTripsLocal();
+    const idx = trips.findIndex((t) => t.id === tripId);
+    if (idx >= 0) {
+      trips[idx] = trip;
+      saveTripsLocal(trips);
+    }
+    return player;
+  }
+
+  const { data: row, error } = await supabase
+    .from("players")
+    .insert({
+      trip_id: tripId,
+      name,
+      handicap_index: handicapIndex,
+      tee_id: playerTeeId,
+      transport,
+      course_handicap: courseHandicap,
+    })
+    .select()
+    .single();
+
+  if (error || !row) {
+    console.error("addPlayerToTrip", error);
+    return null;
+  }
+
+  // seed empty scores
+  const scoreRows = emptyScores().map((s) => ({
+    trip_id: tripId,
+    player_id: row.id,
+    hole: s.hole,
+    score: null,
+  }));
+  await supabase.from("scores").insert(scoreRows);
+
+  return mapPlayerRow(row);
+}
+
+export async function updatePlayerScore(
+  tripId: string,
+  playerId: string,
+  hole: number,
+  score: number | null
+) {
+  if (!isSupabaseConfigured) {
+    const trips = loadTripsLocal();
+    const trip = trips.find((t) => t.id === tripId);
+    if (!trip) return;
+    const round = trip.rounds.find((r) => r.playerId === playerId);
+    if (!round) return;
+    const hs = round.scores.find((s) => s.hole === hole);
+    if (hs) hs.score = score;
+    saveTripsLocal(trips);
+    return;
+  }
+
+  await supabase.from("scores").upsert(
+    {
+      trip_id: tripId,
+      player_id: playerId,
+      hole,
+      score,
+    },
+    { onConflict: "player_id,hole" }
+  );
+}
+
+export async function updatePlayerTee(
+  tripId: string,
+  playerId: string,
+  teeId: string
+) {
+  const trips = loadTripsLocal();
+  const trip = trips.find((t) => t.id === tripId);
+  const course = getCourseById(trip?.courseId || "") || FOREST_CREEK_NORTH;
+  const tee = course.tees.find((t) => t.id === teeId);
+  if (!tee) return;
+
+  if (!isSupabaseConfigured) {
+    if (!trip) return;
+    const player = trip.players.find((p) => p.id === playerId);
+    if (!player) return;
+    player.teeId = teeId;
+    player.courseHandicap = calculateCourseHandicap(
+      player.handicapIndex,
+      tee,
+      course.par
+    );
+    saveTripsLocal(trips);
+    return;
+  }
+
+  // need handicap index from existing player
+  const { data: existing } = await supabase
+    .from("players")
+    .select("handicap_index")
+    .eq("id", playerId)
+    .single();
+
+  const handicapIndex = existing ? Number(existing.handicap_index) : 0;
+  const courseHandicap = calculateCourseHandicap(
+    handicapIndex,
+    tee,
+    course.par
+  );
+
+  await supabase
+    .from("players")
+    .update({ tee_id: teeId, course_handicap: courseHandicap })
+    .eq("id", playerId);
+}
+
+export async function changeDefaultTee(tripId: string, teeId: string) {
+  if (!isSupabaseConfigured) {
+    const trips = loadTripsLocal();
+    const trip = trips.find((t) => t.id === tripId);
+    if (!trip) return;
+    trip.selectedTeeId = teeId;
+    saveTripsLocal(trips);
+    return;
+  }
+
+  await supabase
+    .from("trips")
+    .update({ selected_tee_id: teeId })
+    .eq("id", tripId);
+}
+
+export async function saveTeams(tripId: string, teams: Team[]) {
+  if (!isSupabaseConfigured) {
+    const trips = loadTripsLocal();
+    const trip = trips.find((t) => t.id === tripId);
+    if (!trip) return;
+    trip.teams = teams;
+    saveTripsLocal(trips);
+    return;
+  }
+  await supabase.from("trips").update({ teams }).eq("id", tripId);
+}
+
+export async function saveNassauMatches(tripId: string, matches: NassauMatch[]) {
+  if (!isSupabaseConfigured) {
+    const trips = loadTripsLocal();
+    const trip = trips.find((t) => t.id === tripId);
+    if (!trip) return;
+    trip.nassauMatches = matches;
+    saveTripsLocal(trips);
+    return;
+  }
+  await supabase.from("trips").update({ nassau_matches: matches }).eq("id", tripId);
+}
+
+// Keep sync wrappers for components that still expect sync load on first paint
+export function clearAllTripsLocal() {
+  if (typeof window === "undefined") return;
+  localStorage.removeItem(STORAGE_KEY);
+}
+
+export async function clearAllTrips(): Promise<void> {
+  clearAllTripsLocal();
+  // If Supabase is configured, also clear there (best effort)
+  try {
+    if (isSupabaseConfigured && supabase) {
+      await supabase.from("trips").delete().neq("id", "00000000-0000-0000-0000-000000000000");
+    }
+  } catch {
+    // ignore
+  }
+}
+
+// Keep sync wrappers for components that still expect sync load on first paint
+export function loadTripsSync(): Trip[] {
+  return loadTripsLocal();
+}

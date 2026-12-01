@@ -1,0 +1,377 @@
+import { Course, Hole, Player, PlayerRound, Tee } from "@/types";
+
+/**
+ * USGA Course Handicap formula (WHS)
+ * Course Handicap = Handicap Index × (Slope Rating / 113) + (Course Rating – Par)
+ * Rounded to nearest whole number
+ */
+export function calculateCourseHandicap(
+  handicapIndex: number,
+  tee: Tee,
+  coursePar: number
+): number {
+  const raw =
+    handicapIndex * (tee.slope / 113) + (tee.rating - coursePar);
+  return Math.round(raw);
+}
+
+/**
+ * Stableford points (net) — custom scale
+ * Double Eagle or better: 5
+ * Eagle: 4
+ * Birdie: 3
+ * Par: 2
+ * Bogey: 1
+ * Double bogey or worse: 0
+ *
+ * Even-par net round = 36 points (2 × 18).
+ * Display score is often shown as points − 36 (positive = under, negative = over).
+ */
+export function stablefordPoints(
+  grossScore: number,
+  par: number,
+  strokesReceived: number // how many strokes the player gets on this hole
+): number {
+  const netScore = grossScore - strokesReceived;
+  const diff = par - netScore; // positive = under net par
+
+  if (diff >= 3) return 5; // double eagle or better
+  if (diff === 2) return 4; // eagle
+  if (diff === 1) return 3; // birdie
+  if (diff === 0) return 2; // par
+  if (diff === -1) return 1; // bogey
+  return 0; // double bogey or worse
+}
+
+/**
+ * Convert total Stableford points to score relative to the player's target.
+ * Target ("even") = 36 − Course Handicap.
+ * Example: CH 10 → even = 26.  Score = points − 26.
+ * Playing exactly to handicap still yields 36 points → relative +CH.
+ */
+export function pointsRelativeToPar(
+  totalPoints: number,
+  courseHandicap: number = 0
+): number {
+  const target = 36 - courseHandicap;
+  return totalPoints - target;
+}
+
+/**
+ * Determine strokes a player receives on a specific hole
+ * based on Course Handicap and Stroke Index
+ */
+export function strokesOnHole(
+  courseHandicap: number,
+  strokeIndex: number
+): number {
+  if (courseHandicap <= 0) return 0;
+
+  // Full strokes: player gets 1 stroke on holes with SI <= CH
+  let strokes = courseHandicap >= strokeIndex ? 1 : 0;
+
+  // Extra strokes for high handicaps (CH > 18)
+  if (courseHandicap > 18) {
+    const extra = courseHandicap - 18;
+    if (strokeIndex <= extra) strokes += 1;
+  }
+
+  // For very high (rare)
+  if (courseHandicap > 36) {
+    const extra2 = courseHandicap - 36;
+    if (strokeIndex <= extra2) strokes += 1;
+  }
+
+  return strokes;
+}
+
+/**
+ * Calculate total Stableford for a player
+ * Uses the player's own tee and course handicap
+ */
+export function calculatePlayerStableford(
+  round: PlayerRound,
+  player: Player,
+  course: Course
+): number {
+  if (player.courseHandicap === undefined) return 0;
+
+  let total = 0;
+  for (const hs of round.scores) {
+    if (hs.score === null) continue;
+    const hole = course.holes.find((h) => h.number === hs.hole);
+    if (!hole) continue;
+
+    const strokes = strokesOnHole(player.courseHandicap, hole.strokeIndex);
+    total += stablefordPoints(hs.score, hole.par, strokes);
+  }
+  return total;
+}
+
+/**
+ * Calculate Skins (no carry-overs)
+ * For each hole, the player with the lowest net score wins the skin.
+ * If tie → no one wins.
+ * Uses each player's own course handicap (based on their tee).
+ */
+export function calculateSkins(
+  rounds: PlayerRound[],
+  players: Player[],
+  course: Course
+): { holeWinners: Record<number, string | null>; skinsCount: Record<string, number> } {
+  const holeWinners: Record<number, string | null> = {};
+  const skinsCount: Record<string, number> = {};
+
+  players.forEach((p) => {
+    skinsCount[p.id] = 0;
+  });
+
+  for (let holeNum = 1; holeNum <= 18; holeNum++) {
+    const hole = course.holes.find((h) => h.number === holeNum);
+    if (!hole) continue;
+
+    // Collect net scores for players who have a score on this hole
+    const netScores: { playerId: string; net: number }[] = [];
+
+    for (const round of rounds) {
+      const hs = round.scores.find((s) => s.hole === holeNum);
+      if (!hs || hs.score === null) continue;
+
+      const player = players.find((p) => p.id === round.playerId);
+      if (!player || player.courseHandicap === undefined) continue;
+
+      const strokes = strokesOnHole(player.courseHandicap, hole.strokeIndex);
+      const net = hs.score - strokes;
+      netScores.push({ playerId: player.id, net });
+    }
+
+    if (netScores.length === 0) {
+      holeWinners[holeNum] = null;
+      continue;
+    }
+
+    // Find lowest net
+    const minNet = Math.min(...netScores.map((s) => s.net));
+    const winners = netScores.filter((s) => s.net === minNet);
+
+    if (winners.length === 1) {
+      const winnerId = winners[0].playerId;
+      holeWinners[holeNum] = winnerId;
+      skinsCount[winnerId] = (skinsCount[winnerId] || 0) + 1;
+    } else {
+      // Tied → no winner
+      holeWinners[holeNum] = null;
+    }
+  }
+
+  return { holeWinners, skinsCount };
+}
+
+/**
+ * Generate a simple invite code
+ */
+export function generateInviteCode(): string {
+  return Math.random().toString(36).substring(2, 8).toUpperCase();
+}
+
+/**
+ * Calculate Stableford money payouts with proper tie handling.
+ * Tied players share the combined place money for the ranks they occupy.
+ * Example: 3 players tied for 1st share (1st+2nd+3rd) money equally.
+ *          2 players tied for 2nd share (2nd+3rd) money equally.
+ */
+export function calculateStablefordPayouts(
+  standings: { playerId: string; pts: number }[],
+  stablefordPot: number,
+  placePcts: number[] // e.g. [50, 30, 20]
+): Record<string, number> {
+  const payouts: Record<string, number> = {};
+  standings.forEach((s) => {
+    payouts[s.playerId] = 0;
+  });
+
+  if (stablefordPot <= 0 || placePcts.length === 0 || standings.length === 0) {
+    return payouts;
+  }
+
+  // Pre-compute place pots
+  const placePots = placePcts.map((pct) => (stablefordPot * pct) / 100);
+
+  let i = 0;
+  while (i < standings.length) {
+    const currentPts = standings[i].pts;
+    // Find the end of this tied group
+    let j = i;
+    while (j < standings.length && standings[j].pts === currentPts) {
+      j++;
+    }
+    const groupSize = j - i;
+    // This group occupies places (i+1) through j  (1-based)
+    // which correspond to indices i .. j-1 in placePots
+    let combined = 0;
+    for (let k = i; k < j && k < placePots.length; k++) {
+      combined += placePots[k];
+    }
+    const share = groupSize > 0 ? combined / groupSize : 0;
+    for (let k = i; k < j; k++) {
+      payouts[standings[k].playerId] = share;
+    }
+    i = j;
+  }
+
+  return payouts;
+}
+
+/**
+ * Nassau Best Ball Match Play
+ * Teams of 2 or 4. On each hole, team score = best (lowest) net score among team members.
+ * Three matches: Front 9, Back 9, Overall 18.
+ * Winner is the team that wins more holes in each segment.
+ */
+export interface NassauHoleResult {
+  hole: number;
+  teamANet: number | null;
+  teamBNet: number | null;
+  winner: "A" | "B" | "tie" | null;
+}
+
+export interface NassauSegmentResult {
+  holesWonA: number;
+  holesWonB: number;
+  status: string; // e.g. "Team A 2 up", "All square"
+  winner: "A" | "B" | "tie" | null;
+}
+
+export interface NassauMatchResult {
+  matchId: string;
+  teamAName: string;
+  teamBName: string;
+  holes: NassauHoleResult[];
+  front: NassauSegmentResult;
+  back: NassauSegmentResult;
+  overall: NassauSegmentResult;
+  moneyA: number;
+  moneyB: number;
+}
+
+export function calculateNassauMatch(
+  teamA: { id: string; name: string; playerIds: string[] },
+  teamB: { id: string; name: string; playerIds: string[] },
+  players: Player[],
+  rounds: PlayerRound[],
+  course: Course,
+  frontAmount: number,
+  backAmount: number,
+  overallAmount: number
+): NassauMatchResult {
+  // Strokes relative to the lowest Course Handicap in the match
+  const matchPlayerIds = [...teamA.playerIds, ...teamB.playerIds];
+  const matchPlayers = matchPlayerIds
+    .map((id) => players.find((p) => p.id === id))
+    .filter((p): p is Player => !!p && p.courseHandicap !== undefined);
+  const lowestCH = matchPlayers.length > 0
+    ? Math.min(...matchPlayers.map((p) => p.courseHandicap!))
+    : 0;
+
+  const relativeStrokes = (courseHandicap: number): number => {
+    return Math.max(0, courseHandicap - lowestCH);
+  };
+
+  const getBestNet = (teamPlayerIds: string[], holeNum: number): number | null => {
+    const nets: number[] = [];
+    for (const pid of teamPlayerIds) {
+      const round = rounds.find((r) => r.playerId === pid);
+      const player = players.find((p) => p.id === pid);
+      if (!round || !player || player.courseHandicap === undefined) continue;
+      const hs = round.scores.find((s) => s.hole === holeNum);
+      if (!hs || hs.score === null) continue;
+      const hole = course.holes.find((h) => h.number === holeNum);
+      if (!hole) continue;
+      const strokes = strokesOnHole(relativeStrokes(player.courseHandicap), hole.strokeIndex);
+      nets.push(hs.score - strokes);
+    }
+    return nets.length > 0 ? Math.min(...nets) : null;
+  };
+
+  const holes: NassauHoleResult[] = [];
+  for (let holeNum = 1; holeNum <= 18; holeNum++) {
+    const teamANet = getBestNet(teamA.playerIds, holeNum);
+    const teamBNet = getBestNet(teamB.playerIds, holeNum);
+    let winner: "A" | "B" | "tie" | null = null;
+    if (teamANet !== null && teamBNet !== null) {
+      if (teamANet < teamBNet) winner = "A";
+      else if (teamBNet < teamANet) winner = "B";
+      else winner = "tie";
+    } else if (teamANet !== null) {
+      winner = "A"; // only A posted a score
+    } else if (teamBNet !== null) {
+      winner = "B"; // only B posted a score
+    }
+    holes.push({ hole: holeNum, teamANet, teamBNet, winner });
+  }
+
+  const countSegment = (from: number, to: number): NassauSegmentResult => {
+    let a = 0;
+    let b = 0;
+    let played = 0;
+    for (let h = from; h <= to; h++) {
+      const res = holes[h - 1];
+      if (res.winner === "A") { a++; played++; }
+      else if (res.winner === "B") { b++; played++; }
+      else if (res.winner === "tie") { played++; }
+    }
+    const holesInSegment = to - from + 1;
+    const remaining = holesInSegment - played;
+    const lead = Math.abs(a - b);
+    let status = "All square";
+    let winner: "A" | "B" | "tie" | null = "tie";
+
+    if (a > b) {
+      winner = "A";
+      if (lead > remaining && remaining > 0) {
+        status = `${teamA.name} ${lead} & ${remaining}`;
+      } else if (remaining === 0) {
+        status = `${teamA.name} ${lead} up`;
+      } else {
+        status = `${teamA.name} ${lead} up with ${remaining} to play`;
+      }
+    } else if (b > a) {
+      winner = "B";
+      if (lead > remaining && remaining > 0) {
+        status = `${teamB.name} ${lead} & ${remaining}`;
+      } else if (remaining === 0) {
+        status = `${teamB.name} ${lead} up`;
+      } else {
+        status = `${teamB.name} ${lead} up with ${remaining} to play`;
+      }
+    } else if (remaining > 0 && played > 0) {
+      status = `All square with ${remaining} to play`;
+    }
+    return { holesWonA: a, holesWonB: b, status, winner };
+  };
+
+  const front = countSegment(1, 9);
+  const back = countSegment(10, 18);
+  const overall = countSegment(1, 18);
+
+  let moneyA = 0;
+  let moneyB = 0;
+  if (front.winner === "A") moneyA += frontAmount;
+  else if (front.winner === "B") moneyB += frontAmount;
+  if (back.winner === "A") moneyA += backAmount;
+  else if (back.winner === "B") moneyB += backAmount;
+  if (overall.winner === "A") moneyA += overallAmount;
+  else if (overall.winner === "B") moneyB += overallAmount;
+
+  return {
+    matchId: "",
+    teamAName: teamA.name,
+    teamBName: teamB.name,
+    holes,
+    front,
+    back,
+    overall,
+    moneyA,
+    moneyB,
+  };
+}
