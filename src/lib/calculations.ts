@@ -242,6 +242,18 @@ export interface NassauSegmentResult {
   winner: "A" | "B" | "tie" | null;
 }
 
+export interface NassauPressResult {
+  startHole: number;
+  side: "front" | "back";
+  amount: number;
+  holesWonA: number;
+  holesWonB: number;
+  status: string;
+  winner: "A" | "B" | "tie" | null;
+  moneyA: number;
+  moneyB: number;
+}
+
 export interface NassauMatchResult {
   matchId: string;
   teamAName: string;
@@ -250,6 +262,7 @@ export interface NassauMatchResult {
   front: NassauSegmentResult;
   back: NassauSegmentResult;
   overall: NassauSegmentResult;
+  presses: NassauPressResult[];
   moneyA: number;
   moneyB: number;
 }
@@ -262,7 +275,9 @@ export function calculateNassauMatch(
   course: Course,
   frontAmount: number,
   backAmount: number,
-  overallAmount: number
+  overallAmount: number,
+  pressMode: "none" | "two_down" | "pissed" = "none",
+  manualPresses: { startHole: number; side: "front" | "back"; amount: number }[] = []
 ): NassauMatchResult {
   // Strokes relative to the lowest Course Handicap in the match
   const matchPlayerIds = [...teamA.playerIds, ...teamB.playerIds];
@@ -354,6 +369,79 @@ export function calculateNassauMatch(
   const back = countSegment(10, 18);
   const overall = countSegment(1, 18);
 
+  // Build press list
+  const pressStarts: { startHole: number; side: "front" | "back"; amount: number }[] = [];
+
+  if (pressMode === "two_down") {
+    // Auto-press when a team goes 2 down on front or back
+    const checkSide = (from: number, to: number, side: "front" | "back", amount: number) => {
+      let a = 0;
+      let b = 0;
+      const active: number[] = []; // start holes of open presses
+      for (let h = from; h <= to; h++) {
+        const res = holes[h - 1];
+        if (res.winner === "A") a++;
+        else if (res.winner === "B") b++;
+        // Check main match
+        if (a >= b + 2 || b >= a + 2) {
+          const next = h + 1;
+          if (next <= to && !active.includes(next)) {
+            pressStarts.push({ startHole: next, side, amount });
+            active.push(next);
+          }
+        }
+        // Check existing presses on this side
+        for (const start of [...active]) {
+          let pa = 0;
+          let pb = 0;
+          for (let ph = start; ph <= h; ph++) {
+            const pr = holes[ph - 1];
+            if (pr.winner === "A") pa++;
+            else if (pr.winner === "B") pb++;
+          }
+          if (pa >= pb + 2 || pb >= pa + 2) {
+            const next = h + 1;
+            if (next <= to && !active.includes(next)) {
+              pressStarts.push({ startHole: next, side, amount });
+              active.push(next);
+            }
+          }
+        }
+      }
+    };
+    checkSide(1, 9, "front", frontAmount);
+    checkSide(10, 18, "back", backAmount);
+  } else if (pressMode === "pissed") {
+    pressStarts.push(...manualPresses);
+  }
+
+  const pressResults: NassauPressResult[] = pressStarts.map((p) => {
+    const end = p.side === "front" ? 9 : 18;
+    let a = 0;
+    let b = 0;
+    let played = 0;
+    for (let h = p.startHole; h <= end; h++) {
+      const res = holes[h - 1];
+      if (res.winner === "A") { a++; played++; }
+      else if (res.winner === "B") { b++; played++; }
+      else if (res.winner === "tie") { played++; }
+    }
+    const remaining = end - p.startHole + 1 - played;
+    const lead = Math.abs(a - b);
+    let status = "All square";
+    let winner: "A" | "B" | "tie" | null = "tie";
+    if (a > b) {
+      winner = "A";
+      status = remaining === 0 ? `${teamA.name} ${lead} up` : `${teamA.name} ${lead} up`;
+    } else if (b > a) {
+      winner = "B";
+      status = remaining === 0 ? `${teamB.name} ${lead} up` : `${teamB.name} ${lead} up`;
+    }
+    const moneyA = winner === "A" ? p.amount : 0;
+    const moneyB = winner === "B" ? p.amount : 0;
+    return { ...p, holesWonA: a, holesWonB: b, status, winner, moneyA, moneyB };
+  });
+
   let moneyA = 0;
   let moneyB = 0;
   if (front.winner === "A") moneyA += frontAmount;
@@ -362,6 +450,10 @@ export function calculateNassauMatch(
   else if (back.winner === "B") moneyB += backAmount;
   if (overall.winner === "A") moneyA += overallAmount;
   else if (overall.winner === "B") moneyB += overallAmount;
+  pressResults.forEach((pr) => {
+    moneyA += pr.moneyA;
+    moneyB += pr.moneyB;
+  });
 
   return {
     matchId: "",
@@ -371,6 +463,7 @@ export function calculateNassauMatch(
     front,
     back,
     overall,
+    presses: pressResults,
     moneyA,
     moneyB,
   };

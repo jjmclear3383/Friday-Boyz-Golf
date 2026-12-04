@@ -29,11 +29,13 @@ export interface Player {
   teeId: string; // each player can play a different tee
   transport: "walking" | "riding";
   courseHandicap?: number;
+  junk?: number;
 }
 
 export interface HoleScore {
   hole: number;
   score: number | null; // gross strokes
+  junk?: number; // junk on this hole
 }
 
 export interface PlayerRound {
@@ -41,12 +43,20 @@ export interface PlayerRound {
   scores: HoleScore[];
   stablefordPoints?: number;
   skinsWon?: number;
+  junk?: number; // running total junk for this player
 }
 
 export interface Team {
   id: string;
   name: string;
   playerIds: string[]; // 2 or 4 players
+}
+
+export interface NassauPress {
+  id: string;
+  startHole: number; // 1-18, press starts on this hole
+  side: "front" | "back";
+  amount: number; // same as the front or back amount
 }
 
 export interface NassauMatch {
@@ -56,6 +66,7 @@ export interface NassauMatch {
   frontAmount: number;
   backAmount: number;
   overallAmount: number;
+  presses?: NassauPress[];
 }
 
 export interface Trip {
@@ -74,6 +85,13 @@ export interface Trip {
   skinValue: number;
   // Which games are active for this trip
   selectedGames: ("stableford" | "skins" | "nassau")[];
+  // Default Nassau bet amounts (set at creation)
+  nassauFront?: number;
+  nassauBack?: number;
+  nassauOverall?: number;
+  nassauPress?: "none" | "two_down" | "pissed";
+  junkAllowed?: boolean;
+  junkAmount?: number;
   inviteCode?: string;
   players: Player[];
   rounds: PlayerRound[];

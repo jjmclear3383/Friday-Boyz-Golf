@@ -10,6 +10,7 @@ import {
   getTripByInviteCode,
   addPlayerToTrip,
   updatePlayerScore,
+  updatePlayerJunk,
   updatePlayerTee,
   changeDefaultTee,
   saveTeams,
@@ -61,6 +62,10 @@ export default function Home() {
   const [frontAmt, setFrontAmt] = useState(5);
   const [backAmt, setBackAmt] = useState(5);
   const [overallAmt, setOverallAmt] = useState(5);
+  const [nassauPress, setNassauPress] = useState<"none" | "two_down" | "pissed">("none");
+  const [junkAllowed, setJunkAllowed] = useState(false);
+  const [junkAmount, setJunkAmount] = useState(1);
+  const [manualPressHole, setManualPressHole] = useState<number | null>(null);
   const [editingTeamId, setEditingTeamId] = useState<string | null>(null);
   const [editTeamName, setEditTeamName] = useState("");
   const [editTeamPlayers, setEditTeamPlayers] = useState<string[]>([]);
@@ -113,11 +118,17 @@ export default function Home() {
       endDate: endDate || new Date().toISOString().slice(0, 10),
       courseId: selectedCourseId,
       selectedTeeId: selectedTee,
-      buyIn: Number(buyIn) || 0,
-      stablefordPct: sf,
-      skinsPct: sk,
+      buyIn: (hasStableford || hasSkins) ? (Number(buyIn) || 0) : 0,
+      stablefordPct: hasStableford ? (hasSkins ? sf : 100) : 0,
+      skinsPct: hasSkins ? (hasStableford ? sk : 100) : 0,
       placePcts: placePcts.map((p) => Number(p) || 0),
       selectedGames,
+      nassauFront: selectedGames.includes("nassau") ? Number(frontAmt) || 0 : 0,
+      nassauBack: selectedGames.includes("nassau") ? Number(backAmt) || 0 : 0,
+      nassauOverall: selectedGames.includes("nassau") ? Number(overallAmt) || 0 : 0,
+      nassauPress: selectedGames.includes("nassau") ? nassauPress : "none",
+      junkAllowed: selectedGames.includes("nassau") ? junkAllowed : false,
+      junkAmount: selectedGames.includes("nassau") && junkAllowed ? Number(junkAmount) || 0 : 0,
     });
     await refreshTrips();
     setCurrentTripId(trip.id);
@@ -273,48 +284,139 @@ export default function Home() {
               </div>
             </div>
 
-            <div>
-              <label className="block text-sm font-medium text-slate-700 mb-1">Buy-in per player ($)</label>
-              <input
-                type="number"
-                value={buyIn}
-                onChange={(e) => setBuyIn(Number(e.target.value))}
-                className="w-full border border-slate-300 rounded-lg px-3 py-3 text-base"
-              />
-            </div>
-
             {(selectedGames.includes("stableford") || selectedGames.includes("skins")) && (
-              <div className="grid grid-cols-2 gap-3">
-                {selectedGames.includes("stableford") && (
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1">Buy-in per player ($)</label>
+                <input
+                  type="number"
+                  value={buyIn}
+                  onChange={(e) => setBuyIn(Number(e.target.value))}
+                  className="w-full border border-slate-300 rounded-lg px-3 py-3 text-base"
+                />
+              </div>
+            )}
+
+            {selectedGames.includes("stableford") && (
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-2">
+                  Stableford places paid (% of pot)
+                </label>
+                <div className="space-y-2">
+                  {placePcts.map((pct, idx) => (
+                    <div key={idx} className="flex items-center gap-2">
+                      <span className="text-sm text-slate-500 w-12">
+                        {idx === 0 ? "1st" : idx === 1 ? "2nd" : idx === 2 ? "3rd" : `${idx + 1}th`}
+                      </span>
+                      <input
+                        type="number"
+                        value={pct}
+                        onChange={(e) => {
+                          const next = [...placePcts];
+                          next[idx] = Number(e.target.value);
+                          setPlacePcts(next);
+                        }}
+                        className="flex-1 border border-slate-300 rounded-lg px-3 py-2 text-base"
+                      />
+                      {placePcts.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => setPlacePcts(placePcts.filter((_, i) => i !== idx))}
+                          className="text-red-600 text-sm px-2"
+                        >
+                          ✕
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPlacePcts([...placePcts, 0])}
+                  className="mt-2 text-sm text-green-700"
+                >
+                  + Add place
+                </button>
+                <p className="text-xs text-slate-500 mt-1">
+                  Must add to 100. Currently: {placePcts.reduce((a, b) => a + (Number(b) || 0), 0)}%
+                </p>
+              </div>
+            )}
+
+            {selectedGames.includes("nassau") && (
+              <div className="space-y-3">
+                <label className="block text-sm font-medium text-slate-700">Nassau amounts</label>
+                <div className="grid grid-cols-3 gap-2">
                   <div>
-                    <label className="block text-sm font-medium text-slate-700 mb-1">Stableford %</label>
+                    <label className="text-xs text-slate-500">Front $</label>
                     <input
                       type="number"
-                      value={stablefordPct}
-                      onChange={(e) => {
-                        const v = Number(e.target.value);
-                        setStablefordPct(v);
-                        if (selectedGames.includes("skins")) setSkinsPct(100 - v);
-                      }}
-                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-base"
+                      value={frontAmt}
+                      onChange={(e) => setFrontAmt(Number(e.target.value))}
+                      className="w-full border border-slate-300 rounded-lg px-2 py-2 text-sm"
                     />
                   </div>
-                )}
-                {selectedGames.includes("skins") && (
                   <div>
-                    <label className="block text-sm font-medium text-slate-700 mb-1">Skins %</label>
+                    <label className="text-xs text-slate-500">Back $</label>
                     <input
                       type="number"
-                      value={skinsPct}
-                      onChange={(e) => {
-                        const v = Number(e.target.value);
-                        setSkinsPct(v);
-                        if (selectedGames.includes("stableford")) setStablefordPct(100 - v);
-                      }}
-                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-base"
+                      value={backAmt}
+                      onChange={(e) => setBackAmt(Number(e.target.value))}
+                      className="w-full border border-slate-300 rounded-lg px-2 py-2 text-sm"
                     />
                   </div>
-                )}
+                  <div>
+                    <label className="text-xs text-slate-500">Overall $</label>
+                    <input
+                      type="number"
+                      value={overallAmt}
+                      onChange={(e) => setOverallAmt(Number(e.target.value))}
+                      className="w-full border border-slate-300 rounded-lg px-2 py-2 text-sm"
+                    />
+                  </div>
+                </div>
+                <div className="space-y-2 pt-1">
+                  <label className="flex items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      checked={nassauPress === "two_down"}
+                      onChange={() => setNassauPress(nassauPress === "two_down" ? "none" : "two_down")}
+                      className="accent-green-700"
+                    />
+                    2 down auto press
+                  </label>
+                  <label className="flex items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      checked={nassauPress === "pissed"}
+                      onChange={() => setNassauPress(nassauPress === "pissed" ? "none" : "pissed")}
+                      className="accent-green-700"
+                    />
+                    Press when Pissed
+                  </label>
+                  <p className="text-xs text-slate-500">Only one press option can be selected.</p>
+                </div>
+                <div className="pt-2 border-t">
+                  <label className="flex items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      checked={junkAllowed}
+                      onChange={() => setJunkAllowed(!junkAllowed)}
+                      className="accent-green-700"
+                    />
+                    Junk is allowed
+                  </label>
+                  {junkAllowed && (
+                    <div className="mt-2">
+                      <label className="text-xs text-slate-500">Junk bet amount ($)</label>
+                      <input
+                        type="number"
+                        value={junkAmount}
+                        onChange={(e) => setJunkAmount(Number(e.target.value))}
+                        className="w-full border border-slate-300 rounded-lg px-2 py-2 text-sm mt-1"
+                      />
+                    </div>
+                  )}
+                </div>
               </div>
             )}
 
@@ -509,9 +611,10 @@ export default function Home() {
                 </label>
               ))}
             </div>
-            <p className="text-xs text-slate-500 mt-1">Select one or more. Nassau uses fixed dollar amounts set later.</p>
+            <p className="text-xs text-slate-500 mt-1">Select one or more.</p>
           </div>
 
+          {(selectedGames.includes("stableford") || selectedGames.includes("skins")) && (
           <div>
             <label className="block text-sm font-medium text-slate-700 mb-1">
               Buy-in per player ($)
@@ -523,50 +626,12 @@ export default function Home() {
               className="w-full border border-slate-300 rounded-lg px-3 py-3 text-base"
             />
           </div>
-
-          {(selectedGames.includes("stableford") || selectedGames.includes("skins")) && (
-          <div className="grid grid-cols-2 gap-3">
-            {selectedGames.includes("stableford") && (
-            <div>
-              <label className="block text-sm font-medium text-slate-700 mb-1">
-                Stableford %
-              </label>
-              <input
-                type="number"
-                value={stablefordPct}
-                onChange={(e) => {
-                  const v = Number(e.target.value);
-                  setStablefordPct(v);
-                  if (selectedGames.includes("skins")) setSkinsPct(100 - v);
-                }}
-                className="w-full border border-slate-300 rounded-lg px-3 py-3 text-base"
-              />
-            </div>
-            )}
-            {selectedGames.includes("skins") && (
-            <div>
-              <label className="block text-sm font-medium text-slate-700 mb-1">
-                Skins %
-              </label>
-              <input
-                type="number"
-                value={skinsPct}
-                onChange={(e) => {
-                  const v = Number(e.target.value);
-                  setSkinsPct(v);
-                  if (selectedGames.includes("stableford")) setStablefordPct(100 - v);
-                }}
-                className="w-full border border-slate-300 rounded-lg px-3 py-3 text-base"
-              />
-            </div>
-            )}
-          </div>
           )}
 
           {selectedGames.includes("stableford") && (
           <div>
             <label className="block text-sm font-medium text-slate-700 mb-2">
-              Stableford place payouts (% of Stableford pot)
+              Stableford places paid (% of pot)
             </label>
             <div className="space-y-2">
               {placePcts.map((pct, idx) => (
@@ -599,22 +664,101 @@ export default function Home() {
             <button
               type="button"
               onClick={() => setPlacePcts([...placePcts, 0])}
-              className="mt-2 text-sm text-green-700 font-medium"
+              className="mt-2 text-sm text-green-700"
             >
-              + Add another place
+              + Add place
             </button>
             <p className="text-xs text-slate-500 mt-1">
-              Must add to 100. Currently: {placePcts.reduce((a, b) => a + (Number(b) || 0), 0)}%. Ties share the places they occupy.
+              Must add to 100. Currently: {placePcts.reduce((a, b) => a + (Number(b) || 0), 0)}%
             </p>
           </div>
           )}
 
+          {selectedGames.includes("nassau") && (
+            <div className="space-y-3">
+              <label className="block text-sm font-medium text-slate-700">Nassau amounts</label>
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <label className="text-xs text-slate-500">Front $</label>
+                  <input
+                    type="number"
+                    value={frontAmt}
+                    onChange={(e) => setFrontAmt(Number(e.target.value))}
+                    className="w-full border border-slate-300 rounded-lg px-2 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs text-slate-500">Back $</label>
+                  <input
+                    type="number"
+                    value={backAmt}
+                    onChange={(e) => setBackAmt(Number(e.target.value))}
+                    className="w-full border border-slate-300 rounded-lg px-2 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs text-slate-500">Overall $</label>
+                  <input
+                    type="number"
+                    value={overallAmt}
+                    onChange={(e) => setOverallAmt(Number(e.target.value))}
+                    className="w-full border border-slate-300 rounded-lg px-2 py-2 text-sm"
+                  />
+                </div>
+              </div>
+              <div className="space-y-2 pt-1">
+                <label className="flex items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={nassauPress === "two_down"}
+                    onChange={() => setNassauPress(nassauPress === "two_down" ? "none" : "two_down")}
+                    className="accent-green-700"
+                  />
+                  2 down auto press
+                </label>
+                <label className="flex items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={nassauPress === "pissed"}
+                    onChange={() => setNassauPress(nassauPress === "pissed" ? "none" : "pissed")}
+                    className="accent-green-700"
+                  />
+                  Press when Pissed
+                </label>
+                <p className="text-xs text-slate-500">Only one press option can be selected.</p>
+              </div>
+              <div className="pt-2 border-t">
+                <label className="flex items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={junkAllowed}
+                    onChange={() => setJunkAllowed(!junkAllowed)}
+                    className="accent-green-700"
+                  />
+                  Junk is allowed
+                </label>
+                {junkAllowed && (
+                  <div className="mt-2">
+                    <label className="text-xs text-slate-500">Junk bet amount ($)</label>
+                    <input
+                      type="number"
+                      value={junkAmount}
+                      onChange={(e) => setJunkAmount(Number(e.target.value))}
+                      className="w-full border border-slate-300 rounded-lg px-2 py-2 text-sm mt-1"
+                    />
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
           <div className="bg-green-50 border border-green-200 rounded-lg p-3 text-sm text-green-800">
-            Total pot = players × buy-in.
-            {selectedGames.includes("stableford") && selectedGames.includes("skins") && (
-              <> Split: {stablefordPct}% Stableford / {skinsPct}% Skins.</>
+            {(selectedGames.includes("stableford") || selectedGames.includes("skins")) && (
+              <div>Total pot = players × buy-in.</div>
             )}
-            {selectedGames.includes("nassau") && " Nassau amounts set on the Nassau screen."}
+            {selectedGames.includes("nassau") && (
+              <div>Nassau: Front ${frontAmt} · Back ${backAmt} · Overall ${overallAmt}</div>
+            )}
           </div>
         </div>
 
@@ -1030,8 +1174,32 @@ export default function Home() {
         </div>
 
         <div className="flex-1 p-4 space-y-4 overflow-y-auto">
-          {isNassau && (
-            <p className="text-xs text-slate-500">* = player gets a stroke on this hole (Nassau best-ball)</p>
+          {isNassau && currentTrip.nassauPress === "pissed" && (
+            <label className="flex items-center gap-2 text-sm bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+              <input
+                type="checkbox"
+                checked={manualPressHole === currentHole}
+                onChange={async () => {
+                  const match = (currentTrip.nassauMatches || [])[0];
+                  if (!match) return;
+                  const side = currentHole <= 9 ? "front" : "back";
+                  const amount = side === "front" ? (currentTrip.nassauFront || 0) : (currentTrip.nassauBack || 0);
+                  const existing = match.presses || [];
+                  const already = existing.some((p) => p.startHole === currentHole);
+                  const next = already
+                    ? existing.filter((p) => p.startHole !== currentHole)
+                    : [...existing, { id: crypto.randomUUID(), startHole: currentHole, side, amount }];
+                  const updated = (currentTrip.nassauMatches || []).map((m) =>
+                    m.id === match.id ? { ...m, presses: next } : m
+                  );
+                  await saveNassauMatches(currentTripId!, updated);
+                  await refreshTrips();
+                  setManualPressHole(already ? null : currentHole);
+                }}
+                className="accent-amber-600"
+              />
+              Press when Pissed — start new bet on hole {currentHole}
+            </label>
           )}
           {currentTrip.players.length === 0 && (
             <p className="text-center text-slate-500 py-8">
@@ -1112,6 +1280,23 @@ export default function Home() {
                         +
                       </button>
                     </div>
+
+                    {isNassau && currentTrip.junkAllowed && (
+                      <div className="mt-3 flex items-center justify-center gap-2">
+                        <span className="text-xs text-slate-500">Junk</span>
+                        <input
+                          type="number"
+                          min={0}
+                          defaultValue={hs?.junk ?? 0}
+                          key={`${player.id}-${currentHole}-${hs?.junk ?? 0}`}
+                          onBlur={(e) => {
+                            const val = parseInt(e.target.value, 10) || 0;
+                            updatePlayerJunk(currentTripId!, player.id, currentHole, val).then(refreshTrips);
+                          }}
+                          className="w-16 text-center border border-slate-300 rounded px-2 py-1 text-sm"
+                        />
+                      </div>
+                    )}
                   </div>
                 );
               })}
@@ -1512,7 +1697,9 @@ export default function Home() {
               course,
               m.frontAmount,
               m.backAmount,
-              m.overallAmount
+              m.overallAmount,
+              currentTrip.nassauPress || "none",
+              m.presses || []
             );
             return (
               <div key={m.id} className="bg-white rounded-xl border border-slate-200 p-4">
@@ -1543,6 +1730,17 @@ export default function Home() {
                     <span>Overall</span>
                     <span className="font-medium">{result.overall.status}</span>
                   </div>
+                  {result.presses.length > 0 && (
+                    <div className="mt-2 pt-2 border-t">
+                      <div className="text-xs font-semibold text-slate-500 mb-1">Presses</div>
+                      {result.presses.map((pr, i) => (
+                        <div key={i} className="flex justify-between text-xs">
+                          <span>{pr.side === "front" ? "Front" : "Back"} press (hole {pr.startHole})</span>
+                          <span>{pr.status} · ${pr.amount}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
                 <div className="mt-3 pt-3 border-t text-sm">
                   <div className="flex justify-between">
@@ -1748,7 +1946,9 @@ export default function Home() {
                     getCourseById(currentTrip.courseId) || FOREST_CREEK_NORTH,
                     m.frontAmount,
                     m.backAmount,
-                    m.overallAmount
+                    m.overallAmount,
+                    currentTrip.nassauPress || "none",
+                    m.presses || []
                   );
                   return (
                     <div key={m.id} className="bg-white rounded-xl border border-slate-200 p-4 text-sm">
@@ -1757,6 +1957,44 @@ export default function Home() {
                         <div className="flex justify-between"><span>Front</span><span>{result.front.status}</span></div>
                         <div className="flex justify-between"><span>Back</span><span>{result.back.status}</span></div>
                         <div className="flex justify-between"><span>Overall</span><span>{result.overall.status}</span></div>
+                        {result.presses.length > 0 && (
+                          <div className="mt-2 pt-2 border-t">
+                            <div className="text-xs font-semibold text-slate-500 mb-1">Presses</div>
+                            {result.presses.map((pr, i) => (
+                              <div key={i} className="flex justify-between text-xs">
+                                <span>{pr.side === "front" ? "Front" : "Back"} press (hole {pr.startHole})</span>
+                                <span>{pr.status}</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                        {currentTrip.junkAllowed && (
+                          <div className="mt-2 pt-2 border-t">
+                            <div className="text-xs font-semibold text-slate-500 mb-1">Junk (cumulative)</div>
+                            {(() => {
+                              const teamJunk = (team: typeof teamA) =>
+                                team.playerIds.reduce((sum, pid) => {
+                                  const round = currentTrip.rounds.find((r) => r.playerId === pid);
+                                  return sum + (round?.scores.reduce((s, hs) => s + (hs.junk || 0), 0) || 0);
+                                }, 0);
+                              const junkA = teamJunk(teamA);
+                              const junkB = teamJunk(teamB);
+                              const amt = currentTrip.junkAmount || 0;
+                              return (
+                                <>
+                                  <div className="flex justify-between text-xs">
+                                    <span>{teamA.name}</span>
+                                    <span>{junkA} junk · ${(junkA * amt).toFixed(0)}</span>
+                                  </div>
+                                  <div className="flex justify-between text-xs">
+                                    <span>{teamB.name}</span>
+                                    <span>{junkB} junk · ${(junkB * amt).toFixed(0)}</span>
+                                  </div>
+                                </>
+                              );
+                            })()}
+                          </div>
+                        )}
                       </div>
                       <div className="mt-2 pt-2 border-t text-sm">
                         <div className="flex justify-between">

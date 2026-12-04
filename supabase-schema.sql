@@ -14,6 +14,12 @@ create table if not exists trips (
   skins_pct numeric not null default 20,
   place_pcts numeric[] not null default '{50,30,20}',
   selected_games text[] not null default '{stableford,skins}',
+  nassau_front numeric default 0,
+  nassau_back numeric default 0,
+  nassau_overall numeric default 0,
+  nassau_press text default 'none',
+  junk_allowed boolean default false,
+  junk_amount numeric default 0,
   invite_code text unique not null,
   teams jsonb default '[]'::jsonb,
   nassau_matches jsonb default '[]'::jsonb,
@@ -39,6 +45,7 @@ create table if not exists scores (
   player_id uuid not null references players(id) on delete cascade,
   hole integer not null check (hole between 1 and 18),
   score integer check (score is null or (score >= 1 and score <= 15)),
+  junk integer default 0,
   unique (player_id, hole)
 );
 

@@ -26,6 +26,12 @@ function mapTripRow(row: any, players: Player[] = [], rounds: PlayerRound[] = []
     placePcts: row.place_pcts || [50, 30, 20],
     skinValue: 0,
     selectedGames: row.selected_games || ["stableford", "skins"],
+    nassauFront: Number(row.nassau_front) || 0,
+    nassauBack: Number(row.nassau_back) || 0,
+    nassauOverall: Number(row.nassau_overall) || 0,
+    nassauPress: row.nassau_press || "none",
+    junkAllowed: row.junk_allowed || false,
+    junkAmount: Number(row.junk_amount) || 0,
     inviteCode: row.invite_code,
     players,
     rounds,
@@ -43,6 +49,7 @@ function mapPlayerRow(row: any): Player {
     teeId: row.tee_id,
     transport: row.transport === "walking" ? "walking" : "riding",
     courseHandicap: row.course_handicap ?? undefined,
+    junk: row.junk ?? 0,
   };
 }
 
@@ -98,7 +105,10 @@ export async function loadTrips(): Promise<Trip[]> {
         .filter((s: any) => s.player_id === p.id)
         .forEach((s: any) => {
           const hs = scores.find((x) => x.hole === s.hole);
-          if (hs) hs.score = s.score;
+          if (hs) {
+            hs.score = s.score;
+            hs.junk = s.junk ?? 0;
+          }
         });
       return { playerId: p.id, scores };
     });
@@ -139,7 +149,10 @@ export async function getTrip(id: string): Promise<Trip | undefined> {
       .filter((s: any) => s.player_id === p.id)
       .forEach((s: any) => {
         const hs = scores.find((x) => x.hole === s.hole);
-        if (hs) hs.score = s.score;
+        if (hs) {
+          hs.score = s.score;
+          hs.junk = s.junk ?? 0;
+        }
       });
     return { playerId: p.id, scores };
   });
@@ -175,6 +188,12 @@ export async function createTrip(data: {
   skinsPct: number;
   placePcts?: number[];
   selectedGames?: ("stableford" | "skins" | "nassau")[];
+  nassauFront?: number;
+  nassauBack?: number;
+  nassauOverall?: number;
+  nassauPress?: "none" | "two_down" | "pissed";
+  junkAllowed?: boolean;
+  junkAmount?: number;
 }): Promise<Trip> {
   const inviteCode = generateInviteCode();
   const courseId = data.courseId || FOREST_CREEK_NORTH.id;
@@ -196,6 +215,12 @@ export async function createTrip(data: {
       placePcts: data.placePcts || [50, 30, 20],
       skinValue: 0,
       selectedGames,
+      nassauFront: data.nassauFront,
+      nassauBack: data.nassauBack,
+      nassauOverall: data.nassauOverall,
+      nassauPress: data.nassauPress || "none",
+      junkAllowed: data.junkAllowed || false,
+      junkAmount: data.junkAmount || 0,
       inviteCode,
       players: [],
       rounds: [],
@@ -220,6 +245,12 @@ export async function createTrip(data: {
       skins_pct: data.skinsPct,
       place_pcts: data.placePcts || [50, 30, 20],
       selected_games: selectedGames,
+      nassau_front: data.nassauFront || 0,
+      nassau_back: data.nassauBack || 0,
+      nassau_overall: data.nassauOverall || 0,
+      nassau_press: data.nassauPress || "none",
+      junk_allowed: data.junkAllowed || false,
+      junk_amount: data.junkAmount || 0,
       invite_code: inviteCode,
     })
     .select()
@@ -302,6 +333,36 @@ export async function addPlayerToTrip(
   await supabase.from("scores").insert(scoreRows);
 
   return mapPlayerRow(row);
+}
+
+export async function updatePlayerJunk(
+  tripId: string,
+  playerId: string,
+  hole: number,
+  junk: number
+) {
+  if (!isSupabaseConfigured) {
+    const trips = loadTripsLocal();
+    const trip = trips.find((t) => t.id === tripId);
+    if (!trip) return;
+    const round = trip.rounds.find((r) => r.playerId === playerId);
+    if (!round) return;
+    const hs = round.scores.find((s) => s.hole === hole);
+    if (hs) hs.junk = junk;
+    saveTripsLocal(trips);
+    return;
+  }
+
+  const { error } = await supabase.from("scores").upsert(
+    {
+      trip_id: tripId,
+      player_id: playerId,
+      hole,
+      junk,
+    },
+    { onConflict: "player_id,hole" }
+  );
+  if (error) console.error("updatePlayerJunk", error);
 }
 
 export async function updatePlayerScore(
