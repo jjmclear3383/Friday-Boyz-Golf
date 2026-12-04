@@ -1182,7 +1182,7 @@ export default function Home() {
                 onChange={async () => {
                   const match = (currentTrip.nassauMatches || [])[0];
                   if (!match) return;
-                  const side = currentHole <= 9 ? "front" : "back";
+                  const side: "front" | "back" = currentHole <= 9 ? "front" : "back";
                   const amount = side === "front" ? (currentTrip.nassauFront || 0) : (currentTrip.nassauBack || 0);
                   const existing = match.presses || [];
                   const already = existing.some((p) => p.startHole === currentHole);

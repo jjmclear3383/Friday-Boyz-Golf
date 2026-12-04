@@ -8,8 +8,8 @@ import { supabase, isSupabaseConfigured } from "./supabase";
 const STORAGE_KEY = "friday-boyz-golf-trips";
 
 // ---------- helpers ----------
-function emptyScores(): { hole: number; score: number | null }[] {
-  return Array.from({ length: 18 }, (_, i) => ({ hole: i + 1, score: null }));
+function emptyScores(): { hole: number; score: number | null; junk?: number }[] {
+  return Array.from({ length: 18 }, (_, i) => ({ hole: i + 1, score: null, junk: 0 }));
 }
 
 function mapTripRow(row: any, players: Player[] = [], rounds: PlayerRound[] = []): Trip {
