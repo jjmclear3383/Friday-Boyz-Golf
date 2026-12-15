@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Trip, Screen } from "@/types";
-import { FOREST_CREEK_NORTH, COURSES, getCourseById } from "@/lib/course-data";
+import { FOREST_CREEK_NORTH, COURSES, getCourseById, getDefaultTeeId } from "@/lib/course-data";
 import {
   loadTrips,
   createTrip,
@@ -143,7 +143,13 @@ export default function Home() {
     const idx = parseFloat(joinIndex);
     if (isNaN(idx)) return alert("Enter a valid Handicap Index");
 
-    const player = await addPlayerToTrip(currentTripId, joinName.trim(), idx, joinTee, joinTransport);
+    // Fall back to the trip's default tee when the selected tee isn't on this course
+    // (e.g. the "long" default on a Pinehurst trip).
+    const joinCourse = getCourseById(currentTrip?.courseId || "") || FOREST_CREEK_NORTH;
+    const joinTeeId = joinCourse.tees.some((t) => t.id === joinTee)
+      ? joinTee
+      : currentTrip?.selectedTeeId || joinCourse.tees[0].id;
+    const player = await addPlayerToTrip(currentTripId, joinName.trim(), idx, joinTeeId, joinTransport);
     if (player) {
       setCurrentPlayerId(player.id);
       setJoinName("");
@@ -251,7 +257,7 @@ export default function Home() {
                 value={selectedCourseId}
                 onChange={(e) => {
                   setSelectedCourseId(e.target.value);
-                  setSelectedTee("long");
+                  setSelectedTee(getDefaultTeeId(e.target.value));
                 }}
                 className="w-full border border-slate-300 rounded-lg px-3 py-3 text-base"
               >
@@ -551,7 +557,7 @@ export default function Home() {
               value={selectedCourseId}
               onChange={(e) => {
                 setSelectedCourseId(e.target.value);
-                setSelectedTee("long");
+                setSelectedTee(getDefaultTeeId(e.target.value));
               }}
               className="w-full border border-slate-300 rounded-lg px-3 py-3 text-base"
             >
