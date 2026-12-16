@@ -501,3 +501,129 @@ export async function clearAllTrips(): Promise<void> {
 export function loadTripsSync(): Trip[] {
   return loadTripsLocal();
 }
+
+// Remove a player from Nassau teams/matches. Teams left with fewer than 2
+// players are dropped, and matches that used a dropped team are dropped too.
+function prunePlayerFromNassau(
+  teams: Team[] = [],
+  matches: NassauMatch[] = [],
+  playerId: string
+): { teams: Team[]; matches: NassauMatch[]; changed: boolean } {
+  const wasInTeam = teams.some((t) => (t.playerIds || []).includes(playerId));
+  const nextTeams = teams
+    .map((t) => ({ ...t, playerIds: (t.playerIds || []).filter((id) => id !== playerId) }))
+    .filter((t) => t.playerIds.length >= 2);
+  const teamIds = new Set(nextTeams.map((t) => t.id));
+  const nextMatches = matches.filter((m) => teamIds.has(m.teamAId) && teamIds.has(m.teamBId));
+  const changed =
+    wasInTeam || nextTeams.length !== teams.length || nextMatches.length !== matches.length;
+  return { teams: nextTeams, matches: nextMatches, changed };
+}
+
+export async function updatePlayerDetails(
+  tripId: string,
+  playerId: string,
+  updates: {
+    name: string;
+    handicapIndex: number;
+    teeId: string;
+    transport: "walking" | "riding";
+  }
+): Promise<boolean> {
+  const trip = await getTrip(tripId);
+  if (!trip) return false;
+  const course = getCourseById(trip.courseId) || FOREST_CREEK_NORTH;
+  const tee = course.tees.find((t) => t.id === updates.teeId);
+  if (!tee) return false;
+  const name = updates.name.trim();
+  if (!name || !Number.isFinite(updates.handicapIndex)) return false;
+
+  const courseHandicap = calculateCourseHandicap(updates.handicapIndex, tee, course.par);
+
+  if (!isSupabaseConfigured) {
+    const trips = loadTripsLocal();
+    const localTrip = trips.find((t) => t.id === tripId);
+    const player = localTrip?.players.find((p) => p.id === playerId);
+    if (!localTrip || !player) return false;
+    player.name = name;
+    player.handicapIndex = updates.handicapIndex;
+    player.teeId = tee.id;
+    player.transport = updates.transport;
+    player.courseHandicap = courseHandicap;
+    saveTripsLocal(trips);
+    return true;
+  }
+
+  const { error } = await supabase
+    .from("players")
+    .update({
+      name,
+      handicap_index: updates.handicapIndex,
+      tee_id: tee.id,
+      transport: updates.transport,
+      course_handicap: courseHandicap,
+    })
+    .eq("id", playerId)
+    .eq("trip_id", tripId);
+  if (error) {
+    console.error("updatePlayerDetails", error);
+    return false;
+  }
+  return true;
+}
+
+export async function removePlayerFromTrip(tripId: string, playerId: string): Promise<boolean> {
+  if (!isSupabaseConfigured) {
+    const trips = loadTripsLocal();
+    const trip = trips.find((t) => t.id === tripId);
+    if (!trip) return false;
+    trip.players = (trip.players || []).filter((p) => p.id !== playerId);
+    // Drop the player's scores (their round) as well.
+    trip.rounds = (trip.rounds || []).filter((r) => r.playerId !== playerId);
+    const pruned = prunePlayerFromNassau(trip.teams || [], trip.nassauMatches || [], playerId);
+    if (pruned.changed) {
+      trip.teams = pruned.teams;
+      trip.nassauMatches = pruned.matches;
+    }
+    saveTripsLocal(trips);
+    return true;
+  }
+
+  // Delete scores explicitly first (the FK also cascades them on player delete).
+  const { error: scoreError } = await supabase
+    .from("scores")
+    .delete()
+    .eq("player_id", playerId)
+    .eq("trip_id", tripId);
+  if (scoreError) {
+    console.error("removePlayerFromTrip scores", scoreError);
+    return false;
+  }
+
+  const { error } = await supabase
+    .from("players")
+    .delete()
+    .eq("id", playerId)
+    .eq("trip_id", tripId);
+  if (error) {
+    console.error("removePlayerFromTrip", error);
+    return false;
+  }
+
+  const { data: row } = await supabase
+    .from("trips")
+    .select("teams, nassau_matches")
+    .eq("id", tripId)
+    .single();
+  if (row) {
+    const pruned = prunePlayerFromNassau(row.teams || [], row.nassau_matches || [], playerId);
+    if (pruned.changed) {
+      const { error: tripError } = await supabase
+        .from("trips")
+        .update({ teams: pruned.teams, nassau_matches: pruned.matches })
+        .eq("id", tripId);
+      if (tripError) console.error("removePlayerFromTrip teams", tripError);
+    }
+  }
+  return true;
+}
