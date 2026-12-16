@@ -295,7 +295,7 @@ export function calculateNassauMatch(
 
   // Handicap used for this match: full course handicap, or strokes off the low man.
   const matchHandicap = (courseHandicap: number): number =>
-    handicapMode === "full" ? courseHandicap : Math.max(0, courseHandicap - lowestCH);
+    handicapMode === "full" ? courseHandicap : courseHandicap - lowestCH;
 
   const playerNet = (pid: string, holeNum: number): number | null => {
     const round = rounds.find((r) => r.playerId === pid);
@@ -553,9 +553,7 @@ export function normalizeNassauMatch(raw: any, teams: Team[] = [], index = 0): N
   const handicapMode: NassauHandicapMode =
     raw.handicapMode === "full" || raw.handicapMode === "off_low"
       ? raw.handicapMode
-      : legacy
-        ? "off_low"
-        : "full";
+      : "off_low";
 
   const match: NassauMatch = {
     id: typeof raw.id === "string" && raw.id ? raw.id : "match-" + index,
@@ -582,4 +580,26 @@ export function normalizeNassauMatches(raw: unknown, teams: Team[] = []): Nassau
     if (n) out.push(n);
   });
   return out;
+}
+
+/**
+ * Strokes a player gets on a hole in one Nassau match, using the match's
+ * handicap mode: full course handicap, or off the low man (the lowest course
+ * handicap among the players in that match, both sides combined).
+ */
+export function nassauMatchStrokes(
+  match: NassauMatch,
+  playerId: string,
+  players: Player[],
+  strokeIndex: number
+): number {
+  const player = players.find((p) => p.id === playerId);
+  if (!player || player.courseHandicap === undefined) return 0;
+  if (match.handicapMode === "full") return netStrokesOnHole(player.courseHandicap, strokeIndex);
+  const ids = [...(match.sideA?.playerIds || []), ...(match.sideB?.playerIds || [])];
+  const chs = ids
+    .map((id) => players.find((p) => p.id === id)?.courseHandicap)
+    .filter((ch): ch is number => ch !== undefined);
+  const low = chs.length > 0 ? Math.min(...chs) : 0;
+  return netStrokesOnHole(player.courseHandicap - low, strokeIndex);
 }

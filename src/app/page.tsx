@@ -29,6 +29,7 @@ import {
   strokesOnHole,
   netStrokesOnHole,
   nassauSideName,
+  nassauMatchStrokes,
 } from "@/lib/calculations";
 import { Team, NassauMatch } from "@/types";
 
@@ -94,7 +95,8 @@ export default function Home() {
   const [editingMatchId, setEditingMatchId] = useState<string | null>(null);
   const [mType, setMType] = useState<"1v1" | "2v2">("2v2");
   const [mFormat, setMFormat] = useState<"best_ball" | "aggregate">("best_ball");
-  const [mHcp, setMHcp] = useState<"full" | "off_low">("full");
+  // Default: off the low man. Checked "Use full handicaps" switches to full.
+  const [mHcp, setMHcp] = useState<"full" | "off_low">("off_low");
   const [mSideA, setMSideA] = useState<string[]>([]);
   const [mSideB, setMSideB] = useState<string[]>([]);
 
@@ -317,7 +319,7 @@ export default function Home() {
     setEditingMatchId(null);
     setMType("2v2");
     setMFormat("best_ball");
-    setMHcp("full");
+    setMHcp("off_low");
     setMSideA([]);
     setMSideB([]);
   };
@@ -336,7 +338,7 @@ export default function Home() {
     setEditingMatchId(m.id);
     setMType(m.type === "1v1" ? "1v1" : "2v2");
     setMFormat(m.format === "aggregate" ? "aggregate" : "best_ball");
-    setMHcp(m.handicapMode === "off_low" ? "off_low" : "full");
+    setMHcp(m.handicapMode === "full" ? "full" : "off_low");
     setMSideA([...(m.sideA?.playerIds || [])]);
     setMSideB([...(m.sideB?.playerIds || [])]);
     setFrontAmt(m.frontAmount);
@@ -474,19 +476,20 @@ export default function Home() {
           </div>
         )}
 
-        <div>
-          <label className="block text-xs font-medium text-slate-600 mb-1">Handicap strokes (net)</label>
-          <div className="grid grid-cols-2 gap-2">
-            {(["full", "off_low"] as const).map((h) => (
-              <button key={h} type="button" onClick={() => setMHcp(h)} className={choiceClass(mHcp === h)}>
-                {h === "full" ? "Full handicaps" : "Off the low man"}
-              </button>
-            ))}
-          </div>
+        <div className="border border-slate-200 rounded-lg px-3 py-2">
+          <label className="flex items-center gap-3 py-1 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={mHcp === "full"}
+              onChange={() => setMHcp(mHcp === "full" ? "off_low" : "full")}
+              className="accent-green-700 w-5 h-5"
+            />
+            <span className="text-sm font-medium text-slate-700">Use full handicaps</span>
+          </label>
           <p className="text-xs text-slate-500 mt-1">
             {mHcp === "full"
               ? "Each player gets strokes from their full course handicap, by hole handicap."
-              : "Each player gets the difference from the lowest handicap in this match."}
+              : "Default: off the low man. The player with the lowest course handicap in this match (both sides) plays scratch, and everyone else gets the difference."}
           </p>
         </div>
 
@@ -612,7 +615,7 @@ export default function Home() {
     );
     const typeLabel = m.type === "1v1" ? "1 vs 1" : "2 vs 2";
     const formatLabel = m.type === "1v1" ? "Individual" : m.format === "aggregate" ? "Aggregate" : "Best Ball";
-    const hcpLabel = m.handicapMode === "off_low" ? "off the low man" : "full handicaps";
+    const hcpLabel = m.handicapMode === "full" ? "Full handicaps" : "Off the low man";
     const net = result.moneyA - result.moneyB;
     const money = (v: number) => (v > 0 ? "+$" + v : v < 0 ? "-$" + Math.abs(v) : "$0");
     const junkFor = (ids: string[]) =>
@@ -630,7 +633,7 @@ export default function Home() {
               {nameA} vs {nameB}
             </div>
             <div className="text-xs text-slate-500 mt-0.5">
-              {typeLabel} · {formatLabel} · Net, {hcpLabel}
+              {typeLabel} · {formatLabel} · Net · {hcpLabel}
             </div>
             <div className="text-xs text-slate-500">
               Front {"$" + m.frontAmount} · Back {"$" + m.backAmount} · Overall {"$" + m.overallAmount}
@@ -1772,11 +1775,22 @@ export default function Home() {
                 const round = currentTrip.rounds.find((r) => r.playerId === player.id);
                 const hs = round?.scores.find((s) => s.hole === currentHole);
                 const score = hs?.score ?? null;
-                // Strokes this player gets on this hole from their full course handicap.
-                const strokesHere =
+                // Strokes for this player on this hole, per Nassau match they are in
+                // (off the low man of that match, or full handicaps if that match uses them).
+                const matchStrokes =
                   isNassau && player.courseHandicap !== undefined
-                    ? netStrokesOnHole(player.courseHandicap, hole.strokeIndex)
-                    : 0;
+                    ? (currentTrip.nassauMatches || [])
+                        .filter(
+                          (m) =>
+                            (m.sideA?.playerIds || []).includes(player.id) ||
+                            (m.sideB?.playerIds || []).includes(player.id)
+                        )
+                        .map((m) => ({
+                          match: m,
+                          strokes: nassauMatchStrokes(m, player.id, currentTrip.players, hole.strokeIndex),
+                        }))
+                    : [];
+                const distinctStrokes = Array.from(new Set(matchStrokes.map((x) => x.strokes)));
 
                 return (
                   <div
@@ -1786,17 +1800,37 @@ export default function Home() {
                     <div className="flex justify-between items-center mb-3">
                       <span className="font-semibold">
                         {player.name}
-                        {strokesHere > 0 && (
-                          <span className="text-green-700 ml-1">{"*".repeat(strokesHere)}</span>
+                        {distinctStrokes.length === 1 && distinctStrokes[0] > 0 && (
+                          <span className="text-green-700 ml-1">{"*".repeat(distinctStrokes[0])}</span>
                         )}
-                        {strokesHere < 0 && (
-                          <span className="text-red-600 ml-1 text-xs">(gives {-strokesHere})</span>
+                        {distinctStrokes.length === 1 && distinctStrokes[0] < 0 && (
+                          <span className="text-red-600 ml-1 text-xs">(gives {-distinctStrokes[0]})</span>
                         )}
                       </span>
                       <span className="text-xs text-slate-500">
                         CH {player.courseHandicap}
                       </span>
                     </div>
+                    {distinctStrokes.length > 1 && (
+                      <div className="text-xs text-slate-500 -mt-1 mb-2 space-y-0.5">
+                        {matchStrokes.map(({ match, strokes }) => (
+                          <div key={match.id}>
+                            vs{" "}
+                            {nassauSideName(
+                              (match.sideA?.playerIds || []).includes(player.id) ? match.sideB : match.sideA,
+                              currentTrip.players
+                            )}
+                            :{" "}
+                            {strokes > 0
+                              ? strokes + (strokes === 1 ? " stroke" : " strokes")
+                              : strokes < 0
+                                ? "gives " + -strokes
+                                : "no stroke"}
+                            {match.handicapMode === "full" ? " (full handicaps)" : ""}
+                          </div>
+                        ))}
+                      </div>
+                    )}
 
                     <div className="flex items-center justify-center gap-4">
                       <button
