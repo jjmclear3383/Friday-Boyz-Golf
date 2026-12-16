@@ -1,4 +1,4 @@
-import { Course, Hole, Player, PlayerRound, Tee } from "@/types";
+import { Course, Hole, NassauMatch, NassauSide, Player, PlayerRound, Team, Tee } from "@/types";
 
 /**
  * USGA Course Handicap formula (WHS)
@@ -223,8 +223,9 @@ export function calculateStablefordPayouts(
 }
 
 /**
- * Nassau Best Ball Match Play
- * Teams of 2 or 4. On each hole, team score = best (lowest) net score among team members.
+ * Nassau Match Play (net)
+ * Sides of 1 (1 vs 1) or 2 (2 vs 2). On each hole a side's score is its best ball
+ * (lowest partner net) or aggregate (partners' nets added), per options.format.
  * Three matches: Front 9, Back 9, Overall 18.
  * Winner is the team that wins more holes in each segment.
  */
@@ -277,7 +278,8 @@ export function calculateNassauMatch(
   backAmount: number,
   overallAmount: number,
   pressMode: "none" | "two_down" | "pissed" = "none",
-  manualPresses: { startHole: number; side: "front" | "back"; amount: number }[] = []
+  manualPresses: { startHole: number; side: "front" | "back"; amount: number }[] = [],
+  options: NassauMatchOptions = {}
 ): NassauMatchResult {
   // Strokes relative to the lowest Course Handicap in the match
   const matchPlayerIds = [...teamA.playerIds, ...teamB.playerIds];
@@ -288,39 +290,38 @@ export function calculateNassauMatch(
     ? Math.min(...matchPlayers.map((p) => p.courseHandicap!))
     : 0;
 
-  const relativeStrokes = (courseHandicap: number): number => {
-    return Math.max(0, courseHandicap - lowestCH);
+  const format: NassauFormat = options.format ?? "best_ball";
+  const handicapMode: NassauHandicapMode = options.handicapMode ?? "off_low";
+
+  // Handicap used for this match: full course handicap, or strokes off the low man.
+  const matchHandicap = (courseHandicap: number): number =>
+    handicapMode === "full" ? courseHandicap : courseHandicap - lowestCH;
+
+  const playerNet = (pid: string, holeNum: number): number | null => {
+    const round = rounds.find((r) => r.playerId === pid);
+    const player = players.find((p) => p.id === pid);
+    if (!round || !player || player.courseHandicap === undefined) return null;
+    const hs = round.scores.find((s) => s.hole === holeNum);
+    if (!hs || hs.score === null) return null;
+    const hole = course.holes.find((h) => h.number === holeNum);
+    if (!hole) return null;
+    return hs.score - netStrokesOnHole(matchHandicap(player.courseHandicap), hole.strokeIndex);
   };
 
-  const getBestNet = (teamPlayerIds: string[], holeNum: number): number | null => {
-    const nets: number[] = [];
-    for (const pid of teamPlayerIds) {
-      const round = rounds.find((r) => r.playerId === pid);
-      const player = players.find((p) => p.id === pid);
-      if (!round || !player || player.courseHandicap === undefined) continue;
-      const hs = round.scores.find((s) => s.hole === holeNum);
-      if (!hs || hs.score === null) continue;
-      const hole = course.holes.find((h) => h.number === holeNum);
-      if (!hole) continue;
-      const strokes = strokesOnHole(relativeStrokes(player.courseHandicap), hole.strokeIndex);
-      nets.push(hs.score - strokes);
-    }
-    return nets.length > 0 ? Math.min(...nets) : null;
-  };
+  const getSideNet = (sidePlayerIds: string[], holeNum: number): number | null =>
+    sideNetScore(sidePlayerIds.map((pid) => playerNet(pid, holeNum)), format);
 
   const holes: NassauHoleResult[] = [];
   for (let holeNum = 1; holeNum <= 18; holeNum++) {
-    const teamANet = getBestNet(teamA.playerIds, holeNum);
-    const teamBNet = getBestNet(teamB.playerIds, holeNum);
+    const teamANet = getSideNet(teamA.playerIds, holeNum);
+    const teamBNet = getSideNet(teamB.playerIds, holeNum);
+    // A hole is decided only once both sides have a net score, so groups
+    // playing at different paces don't win holes the other side hasn't played.
     let winner: "A" | "B" | "tie" | null = null;
     if (teamANet !== null && teamBNet !== null) {
       if (teamANet < teamBNet) winner = "A";
       else if (teamBNet < teamANet) winner = "B";
       else winner = "tie";
-    } else if (teamANet !== null) {
-      winner = "A"; // only A posted a score
-    } else if (teamBNet !== null) {
-      winner = "B"; // only B posted a score
     }
     holes.push({ hole: holeNum, teamANet, teamBNet, winner });
   }
@@ -467,4 +468,138 @@ export function calculateNassauMatch(
     moneyA,
     moneyB,
   };
+}
+
+// ---------- Nassau helpers (multi-match, 1v1 / 2v2, best ball / aggregate) ----------
+
+export type NassauFormat = "best_ball" | "aggregate";
+export type NassauHandicapMode = "full" | "off_low";
+
+export interface NassauMatchOptions {
+  format?: NassauFormat;
+  handicapMode?: NassauHandicapMode;
+}
+
+/**
+ * Net strokes on a hole, allocated by stroke index (hole handicap).
+ * Course handicap N > 0: one stroke on holes with index 1..N; above 18 a second
+ * stroke starts again from index 1 (N = 20 -> 2 strokes on index 1-2, 1 elsewhere).
+ * Plus handicaps (N < 0) give strokes back starting at index 18, then 17, ...
+ * Net score = gross - netStrokesOnHole(N, index).
+ */
+export function netStrokesOnHole(courseHandicap: number, strokeIndex: number): number {
+  if (!Number.isFinite(courseHandicap) || courseHandicap === 0) return 0;
+  const n = Math.round(Math.abs(courseHandicap));
+  const full = Math.floor(n / 18);
+  const rem = n % 18;
+  if (courseHandicap > 0) return full + (strokeIndex <= rem ? 1 : 0);
+  const back = full + (strokeIndex > 18 - rem ? 1 : 0);
+  return back === 0 ? 0 : -back;
+}
+
+/**
+ * A side's net score on one hole.
+ * best_ball: the lowest net among the partners who have posted.
+ * aggregate: the sum of every partner's net (null until all have posted).
+ */
+export function sideNetScore(nets: (number | null)[], format: NassauFormat): number | null {
+  const posted = nets.filter((n): n is number => n !== null);
+  if (format === "aggregate") {
+    if (posted.length === 0 || posted.length < nets.length) return null;
+    return posted.reduce((a, b) => a + b, 0);
+  }
+  return posted.length > 0 ? Math.min(...posted) : null;
+}
+
+export function nassauSideName(side: NassauSide | undefined, players: Player[]): string {
+  if (!side) return "Side";
+  if (side.name && side.name.trim()) return side.name.trim();
+  const names = (side.playerIds || [])
+    .map((id) => players.find((p) => p.id === id)?.name)
+    .filter(Boolean);
+  return names.length > 0 ? names.join(" & ") : "Side";
+}
+
+/**
+ * Bring a stored match up to the current shape. Older matches only had
+ * teamAId/teamBId (pointing at trip.teams); those get sideA/sideB copied from
+ * the teams, best ball, and "off the low man" strokes (how they were scored before).
+ */
+export function normalizeNassauMatch(raw: any, teams: Team[] = [], index = 0): NassauMatch | null {
+  if (!raw || typeof raw !== "object") return null;
+  const cleanSide = (s: any): NassauSide | null => {
+    if (!s || !Array.isArray(s.playerIds)) return null;
+    const playerIds = s.playerIds.filter((x: unknown): x is string => typeof x === "string");
+    return typeof s.name === "string" && s.name.trim() ? { name: s.name, playerIds } : { playerIds };
+  };
+  const fromTeam = (id: unknown): NassauSide | null => {
+    const t = teams.find((x) => x.id === id);
+    return t ? { name: t.name, playerIds: [...(t.playerIds || [])] } : null;
+  };
+  const storedA = cleanSide(raw.sideA);
+  const storedB = cleanSide(raw.sideB);
+  const legacy = !storedA || !storedB;
+  const sideA = storedA ?? fromTeam(raw.teamAId);
+  const sideB = storedB ?? fromTeam(raw.teamBId);
+  if (!sideA || !sideB || sideA.playerIds.length === 0 || sideB.playerIds.length === 0) return null;
+
+  const type: "1v1" | "2v2" =
+    raw.type === "1v1" || raw.type === "2v2"
+      ? raw.type
+      : sideA.playerIds.length === 1 && sideB.playerIds.length === 1
+        ? "1v1"
+        : "2v2";
+  const format: NassauFormat = raw.format === "aggregate" ? "aggregate" : "best_ball";
+  const handicapMode: NassauHandicapMode =
+    raw.handicapMode === "full" || raw.handicapMode === "off_low"
+      ? raw.handicapMode
+      : "off_low";
+
+  const match: NassauMatch = {
+    id: typeof raw.id === "string" && raw.id ? raw.id : "match-" + index,
+    type,
+    format,
+    handicapMode,
+    sideA,
+    sideB,
+    frontAmount: Number(raw.frontAmount) || 0,
+    backAmount: Number(raw.backAmount) || 0,
+    overallAmount: Number(raw.overallAmount) || 0,
+    presses: Array.isArray(raw.presses) ? raw.presses : [],
+  };
+  if (typeof raw.teamAId === "string") match.teamAId = raw.teamAId;
+  if (typeof raw.teamBId === "string") match.teamBId = raw.teamBId;
+  return match;
+}
+
+export function normalizeNassauMatches(raw: unknown, teams: Team[] = []): NassauMatch[] {
+  if (!Array.isArray(raw)) return [];
+  const out: NassauMatch[] = [];
+  raw.forEach((m, i) => {
+    const n = normalizeNassauMatch(m, teams, i);
+    if (n) out.push(n);
+  });
+  return out;
+}
+
+/**
+ * Strokes a player gets on a hole in one Nassau match, using the match's
+ * handicap mode: full course handicap, or off the low man (the lowest course
+ * handicap among the players in that match, both sides combined).
+ */
+export function nassauMatchStrokes(
+  match: NassauMatch,
+  playerId: string,
+  players: Player[],
+  strokeIndex: number
+): number {
+  const player = players.find((p) => p.id === playerId);
+  if (!player || player.courseHandicap === undefined) return 0;
+  if (match.handicapMode === "full") return netStrokesOnHole(player.courseHandicap, strokeIndex);
+  const ids = [...(match.sideA?.playerIds || []), ...(match.sideB?.playerIds || [])];
+  const chs = ids
+    .map((id) => players.find((p) => p.id === id)?.courseHandicap)
+    .filter((ch): ch is number => ch !== undefined);
+  const low = chs.length > 0 ? Math.min(...chs) : 0;
+  return netStrokesOnHole(player.courseHandicap - low, strokeIndex);
 }

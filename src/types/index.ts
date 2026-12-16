@@ -49,7 +49,7 @@ export interface PlayerRound {
 export interface Team {
   id: string;
   name: string;
-  playerIds: string[]; // 2 or 4 players
+  playerIds: string[]; // saved team (used to group players on score entry)
 }
 
 export interface NassauPress {
@@ -59,10 +59,24 @@ export interface NassauPress {
   amount: number; // same as the front or back amount
 }
 
+export interface NassauSide {
+  name?: string; // optional custom name (older games used team names)
+  playerIds: string[];
+}
+
 export interface NassauMatch {
   id: string;
-  teamAId: string;
-  teamBId: string;
+  // Older games pointed matches at trip.teams. Kept so those trips still load;
+  // they are converted to sideA/sideB when read.
+  teamAId?: string;
+  teamBId?: string;
+  type?: "1v1" | "2v2";
+  // 2v2 scoring: best_ball = lower net of the partners, aggregate = both nets added
+  format?: "best_ball" | "aggregate";
+  // full = each player's full course handicap; off_low = strokes off the lowest in the match
+  handicapMode?: "full" | "off_low";
+  sideA?: NassauSide;
+  sideB?: NassauSide;
   frontAmount: number;
   backAmount: number;
   overallAmount: number;

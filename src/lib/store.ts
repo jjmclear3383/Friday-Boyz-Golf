@@ -2,7 +2,7 @@
 
 import { Trip, Player, PlayerRound, Team, NassauMatch } from "@/types";
 import { FOREST_CREEK_NORTH, getCourseById } from "./course-data";
-import { calculateCourseHandicap, generateInviteCode } from "./calculations";
+import { calculateCourseHandicap, generateInviteCode, normalizeNassauMatches } from "./calculations";
 import { supabase, isSupabaseConfigured } from "./supabase";
 
 const STORAGE_KEY = "friday-boyz-golf-trips";
@@ -36,7 +36,7 @@ function mapTripRow(row: any, players: Player[] = [], rounds: PlayerRound[] = []
     players,
     rounds,
     teams: row.teams || [],
-    nassauMatches: row.nassau_matches || [],
+    nassauMatches: normalizeNassauMatches(row.nassau_matches, row.teams || []),
     createdAt: row.created_at || new Date().toISOString(),
   };
 }
@@ -58,7 +58,13 @@ export function loadTripsLocal(): Trip[] {
   if (typeof window === "undefined") return [];
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    return raw ? JSON.parse(raw) : [];
+    const parsed = raw ? JSON.parse(raw) : [];
+    if (!Array.isArray(parsed)) return [];
+    // Convert older Nassau matches (team-based) to the current shape on read.
+    return parsed.map((t: Trip) => ({
+      ...t,
+      nassauMatches: normalizeNassauMatches(t.nassauMatches, t.teams || []),
+    }));
   } catch {
     return [];
   }
@@ -502,21 +508,29 @@ export function loadTripsSync(): Trip[] {
   return loadTripsLocal();
 }
 
-// Remove a player from Nassau teams/matches. Teams left with fewer than 2
-// players are dropped, and matches that used a dropped team are dropped too.
+// Remove a player from Nassau teams and matches. Saved teams lose the player
+// (empty teams are dropped). Any match the player was in is removed, since a
+// side can't be scored fairly with a missing player.
 function prunePlayerFromNassau(
   teams: Team[] = [],
-  matches: NassauMatch[] = [],
+  rawMatches: unknown = [],
   playerId: string
 ): { teams: Team[]; matches: NassauMatch[]; changed: boolean } {
+  const matches = normalizeNassauMatches(rawMatches, teams);
   const wasInTeam = teams.some((t) => (t.playerIds || []).includes(playerId));
   const nextTeams = teams
     .map((t) => ({ ...t, playerIds: (t.playerIds || []).filter((id) => id !== playerId) }))
-    .filter((t) => t.playerIds.length >= 2);
-  const teamIds = new Set(nextTeams.map((t) => t.id));
-  const nextMatches = matches.filter((m) => teamIds.has(m.teamAId) && teamIds.has(m.teamBId));
+    .filter((t) => t.playerIds.length >= 1);
+  const nextMatches = matches.filter(
+    (m) =>
+      !(m.sideA?.playerIds || []).includes(playerId) &&
+      !(m.sideB?.playerIds || []).includes(playerId)
+  );
   const changed =
-    wasInTeam || nextTeams.length !== teams.length || nextMatches.length !== matches.length;
+    wasInTeam ||
+    nextTeams.length !== teams.length ||
+    nextMatches.length !== matches.length ||
+    (Array.isArray(rawMatches) && rawMatches.length !== matches.length);
   return { teams: nextTeams, matches: nextMatches, changed };
 }
 
