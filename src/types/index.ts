@@ -52,6 +52,13 @@ export interface Team {
   playerIds: string[]; // saved team (used to group players on score entry)
 }
 
+// A score-entry group (foursome). Only used to organize score entry.
+export interface ScoreGroup {
+  id: string;
+  name: string;
+  playerIds: string[];
+}
+
 export interface NassauPress {
   id: string;
   startHole: number; // 1-18, press starts on this hole
@@ -112,6 +119,8 @@ export interface Trip {
   // Nassau best-ball matches
   teams?: Team[];
   nassauMatches?: NassauMatch[];
+  // Foursomes for score entry (stored inside the teams jsonb column)
+  scoreGroups?: ScoreGroup[];
   createdAt: string;
 }
 

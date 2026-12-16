@@ -1,11 +1,32 @@
 "use client";
 
-import { Trip, Player, PlayerRound, Team, NassauMatch } from "@/types";
+import { Trip, Player, PlayerRound, Team, NassauMatch, ScoreGroup } from "@/types";
 import { FOREST_CREEK_NORTH, getCourseById } from "./course-data";
-import { calculateCourseHandicap, generateInviteCode, normalizeNassauMatches } from "./calculations";
+import { calculateCourseHandicap, generateInviteCode, normalizeNassauMatches, normalizeScoreGroups } from "./calculations";
 import { supabase, isSupabaseConfigured } from "./supabase";
 
 const STORAGE_KEY = "friday-boyz-golf-trips";
+
+// ---------- score-entry groups storage ----------
+// Groups are kept inside the existing trips.teams jsonb column as one hidden
+// marker entry, so no schema change is needed. The marker is split out on read
+// and put back on every write of teams.
+export const SCORE_GROUPS_MARKER = "__score_groups__";
+
+type StoredTeamEntry = Team & { scoreGroups?: unknown };
+
+export function splitTeamsAndGroups(raw: unknown): { teams: Team[]; scoreGroups: ScoreGroup[] } {
+  const list: StoredTeamEntry[] = Array.isArray(raw) ? raw : [];
+  const marker = list.find((t) => t && t.id === SCORE_GROUPS_MARKER);
+  const teams = list.filter((t) => t && t.id !== SCORE_GROUPS_MARKER);
+  return { teams, scoreGroups: normalizeScoreGroups(marker?.scoreGroups) };
+}
+
+export function joinTeamsAndGroups(teams: Team[] = [], scoreGroups: ScoreGroup[] = []): StoredTeamEntry[] {
+  const real = (teams || []).filter((t) => t && t.id !== SCORE_GROUPS_MARKER);
+  if (!scoreGroups || scoreGroups.length === 0) return real;
+  return [...real, { id: SCORE_GROUPS_MARKER, name: SCORE_GROUPS_MARKER, playerIds: [], scoreGroups }];
+}
 
 // ---------- helpers ----------
 function emptyScores(): { hole: number; score: number | null; junk?: number }[] {
@@ -35,8 +56,9 @@ function mapTripRow(row: any, players: Player[] = [], rounds: PlayerRound[] = []
     inviteCode: row.invite_code,
     players,
     rounds,
-    teams: row.teams || [],
-    nassauMatches: normalizeNassauMatches(row.nassau_matches, row.teams || []),
+    teams: splitTeamsAndGroups(row.teams).teams,
+    nassauMatches: normalizeNassauMatches(row.nassau_matches, splitTeamsAndGroups(row.teams).teams),
+    scoreGroups: splitTeamsAndGroups(row.teams).scoreGroups,
     createdAt: row.created_at || new Date().toISOString(),
   };
 }
@@ -61,10 +83,15 @@ export function loadTripsLocal(): Trip[] {
     const parsed = raw ? JSON.parse(raw) : [];
     if (!Array.isArray(parsed)) return [];
     // Convert older Nassau matches (team-based) to the current shape on read.
-    return parsed.map((t: Trip) => ({
-      ...t,
-      nassauMatches: normalizeNassauMatches(t.nassauMatches, t.teams || []),
-    }));
+    return parsed.map((t: Trip) => {
+      const split = splitTeamsAndGroups(t.teams || []);
+      return {
+        ...t,
+        teams: split.teams,
+        scoreGroups: normalizeScoreGroups(t.scoreGroups ?? split.scoreGroups),
+        nassauMatches: normalizeNassauMatches(t.nassauMatches, split.teams),
+      };
+    });
   } catch {
     return [];
   }
@@ -72,7 +99,13 @@ export function loadTripsLocal(): Trip[] {
 
 function saveTripsLocal(trips: Trip[]) {
   if (typeof window === "undefined") return;
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(trips));
+  // Store groups inside teams, the same way Supabase does.
+  const stored = trips.map((t) => ({
+    ...t,
+    teams: joinTeamsAndGroups(t.teams || [], t.scoreGroups || []),
+    scoreGroups: undefined,
+  }));
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(stored));
 }
 
 // ---------- public API ----------
@@ -470,7 +503,36 @@ export async function saveTeams(tripId: string, teams: Team[]) {
     saveTripsLocal(trips);
     return;
   }
-  await supabase.from("trips").update({ teams }).eq("id", tripId);
+  // Keep the stored score-entry groups, which live in the same column.
+  const { data: row } = await supabase.from("trips").select("teams").eq("id", tripId).single();
+  const groups = splitTeamsAndGroups(row?.teams).scoreGroups;
+  await supabase.from("trips").update({ teams: joinTeamsAndGroups(teams, groups) }).eq("id", tripId);
+}
+
+export async function saveScoreGroups(tripId: string, scoreGroups: ScoreGroup[]): Promise<boolean> {
+  if (!isSupabaseConfigured) {
+    const trips = loadTripsLocal();
+    const trip = trips.find((t) => t.id === tripId);
+    if (!trip) return false;
+    trip.scoreGroups = scoreGroups;
+    saveTripsLocal(trips);
+    return true;
+  }
+  const { data: row, error: readError } = await supabase.from("trips").select("teams").eq("id", tripId).single();
+  if (readError || !row) {
+    console.error("saveScoreGroups read", readError);
+    return false;
+  }
+  const teams = splitTeamsAndGroups(row.teams).teams;
+  const { error } = await supabase
+    .from("trips")
+    .update({ teams: joinTeamsAndGroups(teams, scoreGroups) })
+    .eq("id", tripId);
+  if (error) {
+    console.error("saveScoreGroups", error);
+    return false;
+  }
+  return true;
 }
 
 export async function saveNassauMatches(tripId: string, matches: NassauMatch[]) {
@@ -512,10 +574,11 @@ export function loadTripsSync(): Trip[] {
 // (empty teams are dropped). Any match the player was in is removed, since a
 // side can't be scored fairly with a missing player.
 function prunePlayerFromNassau(
-  teams: Team[] = [],
+  rawTeams: Team[] = [],
   rawMatches: unknown = [],
   playerId: string
 ): { teams: Team[]; matches: NassauMatch[]; changed: boolean } {
+  const teams = splitTeamsAndGroups(rawTeams).teams;
   const matches = normalizeNassauMatches(rawMatches, teams);
   const wasInTeam = teams.some((t) => (t.playerIds || []).includes(playerId));
   const nextTeams = teams
@@ -599,6 +662,11 @@ export async function removePlayerFromTrip(tripId: string, playerId: string): Pr
       trip.teams = pruned.teams;
       trip.nassauMatches = pruned.matches;
     }
+    // Take the player out of their score-entry group.
+    trip.scoreGroups = (trip.scoreGroups || []).map((g) => ({
+      ...g,
+      playerIds: g.playerIds.filter((id) => id !== playerId),
+    }));
     saveTripsLocal(trips);
     return true;
   }
@@ -630,11 +698,20 @@ export async function removePlayerFromTrip(tripId: string, playerId: string): Pr
     .eq("id", tripId)
     .single();
   if (row) {
+    const storedGroups = splitTeamsAndGroups(row.teams).scoreGroups;
+    const nextGroups = storedGroups.map((g) => ({
+      ...g,
+      playerIds: g.playerIds.filter((id) => id !== playerId),
+    }));
+    const groupsChanged = JSON.stringify(nextGroups) !== JSON.stringify(storedGroups);
     const pruned = prunePlayerFromNassau(row.teams || [], row.nassau_matches || [], playerId);
-    if (pruned.changed) {
+    if (pruned.changed || groupsChanged) {
       const { error: tripError } = await supabase
         .from("trips")
-        .update({ teams: pruned.teams, nassau_matches: pruned.matches })
+        .update({
+          teams: joinTeamsAndGroups(pruned.changed ? pruned.teams : splitTeamsAndGroups(row.teams).teams, nextGroups),
+          nassau_matches: pruned.matches,
+        })
         .eq("id", tripId);
       if (tripError) console.error("removePlayerFromTrip teams", tripError);
     }

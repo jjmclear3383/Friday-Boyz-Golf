@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Trip, Screen } from "@/types";
+import { Trip, Screen, ScoreGroup } from "@/types";
 import { FOREST_CREEK_NORTH, COURSES, getCourseById, getDefaultTeeId } from "@/lib/course-data";
 import {
   loadTrips,
@@ -17,6 +17,7 @@ import {
   changeDefaultTee,
   saveTeams,
   saveNassauMatches,
+  saveScoreGroups,
   clearAllTrips,
 } from "@/lib/store";
 import { isSupabaseConfigured } from "@/lib/supabase";
@@ -30,6 +31,9 @@ import {
   netStrokesOnHole,
   nassauSideName,
   nassauMatchStrokes,
+  randomizeScoreGroups,
+  emptyScoreGroups,
+  normalizeScoreGroups,
 } from "@/lib/calculations";
 import { Team, NassauMatch } from "@/types";
 
@@ -90,6 +94,9 @@ export default function Home() {
   const [editingTeamId, setEditingTeamId] = useState<string | null>(null);
   const [editTeamName, setEditTeamName] = useState("");
   const [editTeamPlayers, setEditTeamPlayers] = useState<string[]>([]);
+
+  // Score-entry group selected on the score entry screen ("all" shows everyone)
+  const [scoreGroupTab, setScoreGroupTab] = useState<string>("all");
 
   // Nassau match builder state (shared by game setup and the Nassau screen)
   const [editingMatchId, setEditingMatchId] = useState<string | null>(null);
@@ -722,6 +729,195 @@ export default function Home() {
             </div>
           </>
         )}
+      </div>
+    );
+  };
+
+  // ---------- Groups (foursomes) for score entry ----------
+  const tripScoreGroups = (trip: Trip | null): ScoreGroup[] =>
+    trip ? normalizeScoreGroups(trip.scoreGroups, trip.players.map((p) => p.id)) : [];
+
+  const persistScoreGroups = async (groups: ScoreGroup[]) => {
+    if (!currentTripId) return;
+    const ok = await saveScoreGroups(currentTripId, groups);
+    if (!ok) alert("Could not save the groups. Please try again.");
+    await refreshTrips();
+  };
+
+  const handleRandomizeGroups = async () => {
+    if (!currentTrip) return;
+    const existing = tripScoreGroups(currentTrip);
+    if (existing.some((g) => g.playerIds.length > 0) && !confirm("Replace the current groups with new random groups?")) {
+      return;
+    }
+    await persistScoreGroups(randomizeScoreGroups(currentTrip.players));
+  };
+
+  const handleStartManualGroups = async () => {
+    if (!currentTrip) return;
+    await persistScoreGroups(emptyScoreGroups(currentTrip.players.length));
+  };
+
+  const handleClearGroups = async () => {
+    if (!confirm("Clear all groups? Score entry will show every player again.")) return;
+    await persistScoreGroups([]);
+  };
+
+  const handleAddGroup = async () => {
+    if (!currentTrip) return;
+    const groups = tripScoreGroups(currentTrip);
+    const n = groups.length + 1;
+    await persistScoreGroups([...groups, { id: "group-" + Date.now(), name: "Group " + n, playerIds: [] }]);
+  };
+
+  const handleRemoveGroup = async (groupId: string) => {
+    if (!currentTrip) return;
+    const groups = tripScoreGroups(currentTrip);
+    const g = groups.find((x) => x.id === groupId);
+    if (g && g.playerIds.length > 0 && !confirm("Remove " + g.name + "? Its players will be unassigned.")) return;
+    await persistScoreGroups(groups.filter((x) => x.id !== groupId));
+  };
+
+  // Move a player into a group (or out of all groups when groupId is "").
+  const handleAssignGroup = async (playerId: string, groupId: string) => {
+    if (!currentTrip) return;
+    const groups = tripScoreGroups(currentTrip).map((g) => ({
+      ...g,
+      playerIds: g.playerIds.filter((id) => id !== playerId),
+    }));
+    const target = groups.find((g) => g.id === groupId);
+    if (target) {
+      if (target.playerIds.length >= 4) {
+        alert(target.name + " already has 4 players.");
+        return;
+      }
+      target.playerIds = [...target.playerIds, playerId];
+    }
+    await persistScoreGroups(groups);
+  };
+
+  const renderGroupsSection = () => {
+    if (!currentTrip || currentTrip.players.length <= 4) return null;
+    const groups = tripScoreGroups(currentTrip);
+    const assigned = new Set(groups.flatMap((g) => g.playerIds));
+    const unassigned = currentTrip.players.filter((p) => !assigned.has(p.id));
+    const nameOf = (id: string) => currentTrip.players.find((p) => p.id === id);
+    const hasGroups = groups.length > 0;
+    return (
+      <div>
+        <div className="flex items-center justify-between mb-2">
+          <h2 className="text-sm font-semibold text-slate-500 uppercase">Groups</h2>
+          {hasGroups && (
+            <button type="button" onClick={handleClearGroups} className="text-sm text-red-600 font-medium">
+              Clear groups
+            </button>
+          )}
+        </div>
+        <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
+          <p className="text-xs text-slate-500">
+            Split {currentTrip.players.length} players into groups for score entry. Random groups put walkers with other walkers when possible. Groups only change how score entry is shown; they don&apos;t affect scoring.
+          </p>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={handleRandomizeGroups}
+              className="bg-green-700 text-white font-medium py-2.5 rounded-lg text-sm"
+            >
+              {hasGroups ? "Re-randomize" : "Randomize groups"}
+            </button>
+            {!hasGroups ? (
+              <button
+                type="button"
+                onClick={handleStartManualGroups}
+                className="border border-slate-300 text-slate-700 font-medium py-2.5 rounded-lg text-sm bg-white"
+              >
+                Set up manually
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleAddGroup}
+                className="border border-slate-300 text-slate-700 font-medium py-2.5 rounded-lg text-sm bg-white"
+              >
+                + Add group
+              </button>
+            )}
+          </div>
+
+          {hasGroups && (
+            <div className="space-y-3">
+              {groups.map((g) => (
+                <div key={g.id} className="border border-slate-200 rounded-lg">
+                  <div className="flex items-center justify-between px-3 py-2 bg-slate-50 rounded-t-lg">
+                    <span className="text-sm font-semibold text-slate-700">
+                      {g.name} <span className="font-normal text-slate-400">({g.playerIds.length})</span>
+                    </span>
+                    <button type="button" onClick={() => handleRemoveGroup(g.id)} className="text-xs text-red-500 px-2 py-1">
+                      Remove
+                    </button>
+                  </div>
+                  <div className="divide-y">
+                    {g.playerIds.length === 0 && (
+                      <div className="px-3 py-2 text-xs text-slate-400">No players yet</div>
+                    )}
+                    {g.playerIds.map((id) => {
+                      const p = nameOf(id);
+                      if (!p) return null;
+                      return (
+                        <div key={id} className="px-3 py-2 flex items-center justify-between gap-2">
+                          <div className="min-w-0 text-sm">
+                            <span className="font-medium">{p.name}</span>{" "}
+                            <span className="text-xs text-slate-400">{p.transport === "walking" ? "Walking" : "Riding"}</span>
+                          </div>
+                          <select
+                            value={g.id}
+                            onChange={(e) => handleAssignGroup(id, e.target.value)}
+                            className="text-sm border border-slate-300 rounded-md px-2 py-1.5 bg-white"
+                            aria-label={"Move " + p.name}
+                          >
+                            {groups.map((x) => (
+                              <option key={x.id} value={x.id}>{x.name}</option>
+                            ))}
+                            <option value="">No group</option>
+                          </select>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+
+              {unassigned.length > 0 && (
+                <div className="border border-amber-200 rounded-lg">
+                  <div className="px-3 py-2 bg-amber-50 rounded-t-lg text-sm font-semibold text-amber-800">
+                    Not in a group ({unassigned.length})
+                  </div>
+                  <div className="divide-y">
+                    {unassigned.map((p) => (
+                      <div key={p.id} className="px-3 py-2 flex items-center justify-between gap-2">
+                        <div className="min-w-0 text-sm">
+                          <span className="font-medium">{p.name}</span>{" "}
+                          <span className="text-xs text-slate-400">{p.transport === "walking" ? "Walking" : "Riding"}</span>
+                        </div>
+                        <select
+                          value=""
+                          onChange={(e) => handleAssignGroup(p.id, e.target.value)}
+                          className="text-sm border border-slate-300 rounded-md px-2 py-1.5 bg-white"
+                          aria-label={"Assign " + p.name}
+                        >
+                          <option value="">No group</option>
+                          {groups.map((x) => (
+                            <option key={x.id} value={x.id}>{x.name}</option>
+                          ))}
+                        </select>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
       </div>
     );
   };
@@ -1605,6 +1801,8 @@ export default function Home() {
             </div>
           </div>
 
+          {renderGroupsSection()}
+
           <div className="grid grid-cols-2 gap-3">
             <button
               onClick={() => {
@@ -1699,6 +1897,50 @@ export default function Home() {
       teamGroups.push({ name: "", players: currentTrip.players });
     }
 
+    // Score-entry groups (foursomes). Only used when there are more than 4 players
+    // and groups have been set up. They never change any game math.
+    const storedScoreGroups = normalizeScoreGroups(
+      currentTrip.scoreGroups,
+      currentTrip.players.map((pl) => pl.id)
+    );
+    const scoreGroupsActive =
+      currentTrip.players.length > 4 && storedScoreGroups.some((g) => g.playerIds.length > 0);
+    const activeScoreGroups = storedScoreGroups.filter((g) => g.playerIds.length > 0);
+    const groupedIds = new Set(activeScoreGroups.flatMap((g) => g.playerIds));
+    const ungroupedPlayers = currentTrip.players.filter((pl) => !groupedIds.has(pl.id));
+    const tabIds = [
+      ...activeScoreGroups.map((g) => g.id),
+      ...(ungroupedPlayers.length > 0 ? ["none"] : []),
+      "all",
+    ];
+    const activeTab = tabIds.includes(scoreGroupTab) ? scoreGroupTab : tabIds[0];
+    let displayGroups = teamGroups;
+    if (scoreGroupsActive) {
+      if (activeTab === "all") {
+        displayGroups = [
+          ...activeScoreGroups.map((g) => ({
+            name: g.name,
+            players: g.playerIds
+              .map((id) => currentTrip.players.find((pl) => pl.id === id))
+              .filter(Boolean) as typeof currentTrip.players,
+          })),
+          ...(ungroupedPlayers.length > 0 ? [{ name: "No group", players: ungroupedPlayers }] : []),
+        ];
+      } else if (activeTab === "none") {
+        displayGroups = [{ name: "", players: ungroupedPlayers }];
+      } else {
+        const g = activeScoreGroups.find((x) => x.id === activeTab)!;
+        displayGroups = [
+          {
+            name: "",
+            players: g.playerIds
+              .map((id) => currentTrip.players.find((pl) => pl.id === id))
+              .filter(Boolean) as typeof currentTrip.players,
+          },
+        ];
+      }
+    }
+
     // Manual presses ("Press when Pissed") are per match, using that match's amounts.
     const togglePress = async (matchId: string) => {
       const side: "front" | "back" = currentHole <= 9 ? "front" : "back";
@@ -1735,6 +1977,25 @@ export default function Home() {
         </div>
 
         <div className="flex-1 p-4 space-y-4 overflow-y-auto">
+          {scoreGroupsActive && (
+            <div className="flex gap-2 overflow-x-auto pb-1 -mx-1 px-1">
+              {[...activeScoreGroups.map((g) => ({ id: g.id, label: g.name })), ...(ungroupedPlayers.length > 0 ? [{ id: "none", label: "No group" }] : []), { id: "all", label: "All players" }].map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setScoreGroupTab(tab.id)}
+                  className={
+                    "shrink-0 px-4 py-2 rounded-full text-sm font-medium border " +
+                    (activeTab === tab.id
+                      ? "bg-green-700 border-green-700 text-white"
+                      : "bg-white border-slate-300 text-slate-700")
+                  }
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+          )}
           {isNassau && currentTrip.nassauPress === "pissed" && (currentTrip.nassauMatches || []).length > 0 && (
             <div className="bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 space-y-1">
               <div className="text-xs font-semibold text-amber-800">
@@ -1764,7 +2025,7 @@ export default function Home() {
             </p>
           )}
 
-          {teamGroups.map((group) => (
+          {displayGroups.map((group) => (
             <div key={group.name || "all"} className="space-y-2">
               {group.name && (
                 <div className="text-xs font-semibold text-slate-500 uppercase tracking-wide px-1">
