@@ -28,6 +28,13 @@ import {
 } from "@/lib/calculations";
 import { Team, NassauMatch } from "@/types";
 
+// Today as YYYY-MM-DD in the browser's local timezone (not UTC).
+function localToday(): string {
+  const d = new Date();
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
 export default function Home() {
   const [screen, setScreen] = useState<Screen>("home");
   const [trips, setTrips] = useState<Trip[]>([]);
@@ -38,6 +45,7 @@ export default function Home() {
 
   // Form states
   const [tripName, setTripName] = useState("");
+  // Start empty so server and client render the same; filled with today after mount.
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
   const [selectedCourseId, setSelectedCourseId] = useState("forest-creek-north");
@@ -46,7 +54,8 @@ export default function Home() {
   const [stablefordPct, setStablefordPct] = useState(80);
   const [skinsPct, setSkinsPct] = useState(20);
   const [placePcts, setPlacePcts] = useState<number[]>([50, 30, 20]);
-  const [selectedGames, setSelectedGames] = useState<("stableford" | "skins" | "nassau")[]>(["stableford", "skins"]);
+  // No games are pre-selected; the user picks the ones they want.
+  const [selectedGames, setSelectedGames] = useState<("stableford" | "skins" | "nassau")[]>([]);
 
   const [joinName, setJoinName] = useState("");
   const [joinIndex, setJoinIndex] = useState("");
@@ -72,6 +81,13 @@ export default function Home() {
 
   useEffect(() => {
     loadTrips().then(setTrips);
+  }, []);
+
+  // Default the date fields to today (local time) on the client.
+  useEffect(() => {
+    const today = localToday();
+    setStartDate((prev) => prev || today);
+    setEndDate((prev) => prev || today);
   }, []);
 
   const refreshTrips = async () => {
@@ -114,8 +130,8 @@ export default function Home() {
 
     const trip = await createTrip({
       name: tripName.trim(),
-      startDate: startDate || new Date().toISOString().slice(0, 10),
-      endDate: endDate || new Date().toISOString().slice(0, 10),
+      startDate: startDate || localToday(),
+      endDate: endDate || startDate || localToday(),
       courseId: selectedCourseId,
       selectedTeeId: selectedTee,
       buyIn: (hasStableford || hasSkins) ? (Number(buyIn) || 0) : 0,
@@ -134,8 +150,9 @@ export default function Home() {
     setCurrentTripId(trip.id);
     setScreen("join-trip");
     setTripName("");
-    setStartDate("");
-    setEndDate("");
+    setStartDate(localToday());
+    setEndDate(localToday());
+    setSelectedGames([]);
   };
 
   const handleJoinAsPlayer = async () => {
