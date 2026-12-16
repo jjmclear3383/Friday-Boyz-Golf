@@ -9,6 +9,8 @@ import {
   getTrip,
   getTripByInviteCode,
   addPlayerToTrip,
+  updatePlayerDetails,
+  removePlayerFromTrip,
   updatePlayerScore,
   updatePlayerJunk,
   updatePlayerTee,
@@ -62,6 +64,13 @@ export default function Home() {
   const [joinTee, setJoinTee] = useState("long");
   const [joinTransport, setJoinTransport] = useState<"walking" | "riding">("riding");
   const [joinInviteCode, setJoinInviteCode] = useState("");
+
+  // Edit player state
+  const [editingPlayerId, setEditingPlayerId] = useState<string | null>(null);
+  const [editPlayerName, setEditPlayerName] = useState("");
+  const [editPlayerIndex, setEditPlayerIndex] = useState("");
+  const [editPlayerTee, setEditPlayerTee] = useState("");
+  const [editPlayerTransport, setEditPlayerTransport] = useState<"walking" | "riding">("riding");
 
   // Nassau state
   const [newTeamName, setNewTeamName] = useState("");
@@ -178,6 +187,121 @@ export default function Home() {
     }
   };
 
+  const startEditPlayer = (p: { id: string; name: string; handicapIndex: number; teeId: string; transport: "walking" | "riding" }) => {
+    const course = getCourseById(currentTrip?.courseId || "") || FOREST_CREEK_NORTH;
+    const teeId = course.tees.some((t) => t.id === p.teeId)
+      ? p.teeId
+      : currentTrip?.selectedTeeId && course.tees.some((t) => t.id === currentTrip.selectedTeeId)
+        ? currentTrip.selectedTeeId
+        : course.tees[0].id;
+    setEditingPlayerId(p.id);
+    setEditPlayerName(p.name);
+    setEditPlayerIndex(String(p.handicapIndex));
+    setEditPlayerTee(teeId);
+    setEditPlayerTransport(p.transport === "walking" ? "walking" : "riding");
+  };
+
+  const cancelEditPlayer = () => setEditingPlayerId(null);
+
+  const handleSavePlayerEdit = async () => {
+    if (!currentTripId || !editingPlayerId) return;
+    if (!editPlayerName.trim()) return alert("Please enter a name");
+    const idx = parseFloat(editPlayerIndex);
+    if (isNaN(idx)) return alert("Enter a valid Handicap Index");
+    const ok = await updatePlayerDetails(currentTripId, editingPlayerId, {
+      name: editPlayerName.trim(),
+      handicapIndex: idx,
+      teeId: editPlayerTee,
+      transport: editPlayerTransport,
+    });
+    if (!ok) return alert("Could not save the player. Please try again.");
+    setEditingPlayerId(null);
+    await refreshTrips();
+  };
+
+  const handleRemovePlayer = async (p: { id: string; name: string }) => {
+    if (!currentTripId) return;
+    const ok = confirm(
+      "Remove " + p.name + " from this game?\n\nTheir scores will be deleted too, and they will be taken off any Nassau teams."
+    );
+    if (!ok) return;
+    const removed = await removePlayerFromTrip(currentTripId, p.id);
+    if (!removed) return alert("Could not remove the player. Please try again.");
+    if (editingPlayerId === p.id) setEditingPlayerId(null);
+    if (currentPlayerId === p.id) setCurrentPlayerId(null);
+    setSelectedPlayers((prev) => prev.filter((id) => id !== p.id));
+    await refreshTrips();
+  };
+
+  // Inline edit form shown in place of a player row.
+  const renderPlayerEditForm = () => {
+    const course = getCourseById(currentTrip?.courseId || "") || FOREST_CREEK_NORTH;
+    return (
+      <div className="px-4 py-3 space-y-3 bg-green-50/50">
+        <div>
+          <label className="block text-xs font-medium text-slate-600 mb-1">Name</label>
+          <input
+            type="text"
+            value={editPlayerName}
+            onChange={(e) => setEditPlayerName(e.target.value)}
+            className="w-full border border-slate-300 rounded-lg px-3 py-2 text-base bg-white"
+          />
+        </div>
+        <div>
+          <label className="block text-xs font-medium text-slate-600 mb-1">Handicap Index</label>
+          <input
+            type="number"
+            step="0.1"
+            value={editPlayerIndex}
+            onChange={(e) => setEditPlayerIndex(e.target.value)}
+            className="w-full border border-slate-300 rounded-lg px-3 py-2 text-base bg-white"
+          />
+        </div>
+        <div>
+          <label className="block text-xs font-medium text-slate-600 mb-1">Tee</label>
+          <select
+            value={editPlayerTee}
+            onChange={(e) => setEditPlayerTee(e.target.value)}
+            className="w-full border border-slate-300 rounded-lg px-3 py-2 text-base bg-white"
+          >
+            {course.tees.map((t) => (
+              <option key={t.id} value={t.id}>{t.name} ({t.yards} yds)</option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label className="block text-xs font-medium text-slate-600 mb-1">Walking or Riding?</label>
+          <div className="grid grid-cols-2 gap-3">
+            <label className={`flex items-center justify-center gap-2 border rounded-lg px-3 py-2 cursor-pointer bg-white ${editPlayerTransport === "walking" ? "border-green-600 bg-green-50" : "border-slate-200"}`}>
+              <input type="radio" checked={editPlayerTransport === "walking"} onChange={() => setEditPlayerTransport("walking")} className="accent-green-700" />
+              Walking
+            </label>
+            <label className={`flex items-center justify-center gap-2 border rounded-lg px-3 py-2 cursor-pointer bg-white ${editPlayerTransport === "riding" ? "border-green-600 bg-green-50" : "border-slate-200"}`}>
+              <input type="radio" checked={editPlayerTransport === "riding"} onChange={() => setEditPlayerTransport("riding")} className="accent-green-700" />
+              Riding
+            </label>
+          </div>
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          <button
+            type="button"
+            onClick={cancelEditPlayer}
+            className="w-full border border-slate-300 text-slate-700 font-medium py-2.5 rounded-lg bg-white"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={handleSavePlayerEdit}
+            className="w-full bg-green-700 text-white font-medium py-2.5 rounded-lg"
+          >
+            Save
+          </button>
+        </div>
+      </div>
+    );
+  };
+
   const handleJoinByCode = async () => {
     const code = joinInviteCode.trim().toUpperCase();
     if (!code) return alert("Enter an invite code");
@@ -192,6 +316,7 @@ export default function Home() {
   };
 
   const openTrip = (id: string) => {
+    setEditingPlayerId(null);
     setCurrentTripId(id);
     setScreen("dashboard");
   };
@@ -825,11 +950,34 @@ export default function Home() {
                 Players ({currentTrip.players.length})
               </h2>
               <div className="bg-white rounded-xl border border-slate-200 divide-y">
-                {currentTrip.players.map((p) => (
-                  <div key={p.id} className="px-4 py-2 text-sm">
-                    {p.name} <span className="text-slate-400">· CH {p.courseHandicap}</span>
-                  </div>
-                ))}
+                {currentTrip.players.map((p) =>
+                  editingPlayerId === p.id ? (
+                    <div key={p.id}>{renderPlayerEditForm()}</div>
+                  ) : (
+                    <div key={p.id} className="px-4 py-2 text-sm flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <span className="font-medium">{p.name}</span>{" "}
+                        <span className="text-slate-400">· CH {p.courseHandicap}</span>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => startEditPlayer(p)}
+                          className="text-sm text-green-700 font-medium px-2 py-1"
+                        >
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleRemovePlayer(p)}
+                          className="text-sm text-red-600 font-medium px-2 py-1"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    </div>
+                  )
+                )}
               </div>
             </div>
           )}
@@ -1059,12 +1207,14 @@ export default function Home() {
               {currentTrip.players.map((p) => {
                 const course = getCourseById(currentTrip.courseId) || FOREST_CREEK_NORTH;
                 const playerTee = course.tees.find(t => t.id === (p.teeId || currentTrip.selectedTeeId));
-                return (
+                return editingPlayerId === p.id ? (
+                  <div key={p.id}>{renderPlayerEditForm()}</div>
+                ) : (
                 <div
                   key={p.id}
                   className="px-4 py-3"
                 >
-                  <div className="flex justify-between items-center mb-1">
+                  <div className="flex justify-between items-center mb-1 gap-2">
                     <span className="font-medium">{p.name}</span>
                     <span className="text-sm text-slate-500">
                       CH {p.courseHandicap} · {p.transport === "walking" ? "Walking" : "Riding"}
@@ -1081,6 +1231,22 @@ export default function Home() {
                       <option key={t.id} value={t.id}>{t.name} ({t.yards} yds)</option>
                     ))}
                   </select>
+                  <div className="flex justify-end gap-2 mt-2">
+                    <button
+                      type="button"
+                      onClick={() => startEditPlayer(p)}
+                      className="text-sm text-green-700 font-medium border border-green-200 rounded-md px-3 py-1.5"
+                    >
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleRemovePlayer(p)}
+                      className="text-sm text-red-600 font-medium border border-red-200 rounded-md px-3 py-1.5"
+                    >
+                      Remove
+                    </button>
+                  </div>
                 </div>
               )})}
             </div>
@@ -1351,7 +1517,7 @@ export default function Home() {
   if (screen === "stableford" && currentTrip) {
     const standings = currentTrip.players
       .map((p) => {
-        const round = currentTrip.rounds.find((r) => r.playerId === p.id)!;
+        const round = currentTrip.rounds.find((r) => r.playerId === p.id) ?? { playerId: p.id, scores: [] };
         const pts = calculatePlayerStableford(round, p, getCourseById(currentTrip.courseId) || FOREST_CREEK_NORTH);
         const rel = pointsRelativeToPar(pts, p.courseHandicap ?? 0);
         const thru = round.scores.filter((s) => s.score !== null).length;
@@ -1811,7 +1977,7 @@ export default function Home() {
 
     const stablefordStandings = currentTrip.players
       .map((p) => {
-        const round = currentTrip.rounds.find((r) => r.playerId === p.id)!;
+        const round = currentTrip.rounds.find((r) => r.playerId === p.id) ?? { playerId: p.id, scores: [] };
         const pts = calculatePlayerStableford(round, p, getCourseById(currentTrip.courseId) || FOREST_CREEK_NORTH);
         const rel = pointsRelativeToPar(pts, p.courseHandicap ?? 0);
         return { player: p, pts, rel };
