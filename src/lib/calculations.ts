@@ -1,4 +1,4 @@
-import { Course, Hole, NassauMatch, NassauSide, Player, PlayerRound, Team, Tee } from "@/types";
+import { Course, Hole, NassauMatch, NassauSide, Player, PlayerRound, Team, Tee, ScoreGroup } from "@/types";
 
 /**
  * USGA Course Handicap formula (WHS)
@@ -602,4 +602,83 @@ export function nassauMatchStrokes(
     .filter((ch): ch is number => ch !== undefined);
   const low = chs.length > 0 ? Math.min(...chs) : 0;
   return netStrokesOnHole(player.courseHandicap - low, strokeIndex);
+}
+
+// ---------- Score-entry groups (foursomes) ----------
+
+/**
+ * Group sizes for n players: groups of at most 4, avoiding groups under 3
+ * when possible. Uses as few groups as possible (ceil(n / 4)) and spreads
+ * players evenly, largest first.
+ * 5 = 3+2, 6 = 3+3, 7 = 4+3, 8 = 4+4, 9 = 3+3+3, 10 = 4+3+3, 11 = 4+4+3.
+ */
+export function groupSizesFor(n: number): number[] {
+  if (n <= 0) return [];
+  if (n <= 4) return [n];
+  const count = Math.ceil(n / 4);
+  const base = Math.floor(n / count);
+  const extra = n % count;
+  return Array.from({ length: count }, (_, i) => base + (i < extra ? 1 : 0));
+}
+
+function shuffled<T>(items: T[], random: () => number): T[] {
+  const a = [...items];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+/**
+ * Random groups. Walkers are placed first and riders after them, so walkers
+ * end up together; riders only join a walker group when the walkers don't
+ * fill the group sizes exactly.
+ */
+export function randomizeScoreGroups(
+  players: { id: string; transport?: "walking" | "riding" }[],
+  random: () => number = Math.random
+): ScoreGroup[] {
+  const walkers = shuffled(players.filter((p) => p.transport === "walking").map((p) => p.id), random);
+  const riders = shuffled(players.filter((p) => p.transport !== "walking").map((p) => p.id), random);
+  const order = [...walkers, ...riders];
+  const sizes = groupSizesFor(order.length);
+  const groups: ScoreGroup[] = [];
+  let at = 0;
+  sizes.forEach((size, i) => {
+    groups.push({ id: "group-" + (i + 1), name: "Group " + (i + 1), playerIds: order.slice(at, at + size) });
+    at += size;
+  });
+  return groups;
+}
+
+/** Empty manual groups using the same sizes, for building groups by hand. */
+export function emptyScoreGroups(playerCount: number): ScoreGroup[] {
+  return groupSizesFor(playerCount).map((_, i) => ({
+    id: "group-" + (i + 1),
+    name: "Group " + (i + 1),
+    playerIds: [],
+  }));
+}
+
+/** Read stored groups safely, dropping bad entries, unknown players and duplicates. */
+export function normalizeScoreGroups(raw: unknown, validPlayerIds?: string[]): ScoreGroup[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: ScoreGroup[] = [];
+  raw.forEach((g: any, i: number) => {
+    if (!g || typeof g !== "object" || !Array.isArray(g.playerIds)) return;
+    const playerIds = g.playerIds.filter((id: unknown): id is string => {
+      if (typeof id !== "string" || seen.has(id)) return false;
+      if (validPlayerIds && !validPlayerIds.includes(id)) return false;
+      seen.add(id);
+      return true;
+    });
+    out.push({
+      id: typeof g.id === "string" && g.id ? g.id : "group-" + (i + 1),
+      name: typeof g.name === "string" && g.name.trim() ? g.name : "Group " + (out.length + 1),
+      playerIds,
+    });
+  });
+  return out;
 }
