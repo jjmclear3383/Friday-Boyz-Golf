@@ -27,6 +27,8 @@ import {
   pointsRelativeToPar,
   calculateNassauMatch,
   strokesOnHole,
+  netStrokesOnHole,
+  nassauSideName,
 } from "@/lib/calculations";
 import { Team, NassauMatch } from "@/types";
 
@@ -87,6 +89,14 @@ export default function Home() {
   const [editingTeamId, setEditingTeamId] = useState<string | null>(null);
   const [editTeamName, setEditTeamName] = useState("");
   const [editTeamPlayers, setEditTeamPlayers] = useState<string[]>([]);
+
+  // Nassau match builder state (shared by game setup and the Nassau screen)
+  const [editingMatchId, setEditingMatchId] = useState<string | null>(null);
+  const [mType, setMType] = useState<"1v1" | "2v2">("2v2");
+  const [mFormat, setMFormat] = useState<"best_ball" | "aggregate">("best_ball");
+  const [mHcp, setMHcp] = useState<"full" | "off_low">("full");
+  const [mSideA, setMSideA] = useState<string[]>([]);
+  const [mSideB, setMSideB] = useState<string[]>([]);
 
   useEffect(() => {
     loadTrips().then(setTrips);
@@ -222,7 +232,7 @@ export default function Home() {
   const handleRemovePlayer = async (p: { id: string; name: string }) => {
     if (!currentTripId) return;
     const ok = confirm(
-      "Remove " + p.name + " from this game?\n\nTheir scores will be deleted too, and they will be taken off any Nassau teams."
+      "Remove " + p.name + " from this game?\n\nTheir scores will be deleted too, and any Nassau matches they are in will be removed."
     );
     if (!ok) return;
     const removed = await removePlayerFromTrip(currentTripId, p.id);
@@ -302,6 +312,417 @@ export default function Home() {
     );
   };
 
+  // ---------- Nassau matches: builder + cards ----------
+  const resetMatchForm = () => {
+    setEditingMatchId(null);
+    setMType("2v2");
+    setMFormat("best_ball");
+    setMHcp("full");
+    setMSideA([]);
+    setMSideB([]);
+  };
+
+  const startNewMatch = () => {
+    resetMatchForm();
+    setEditingMatchId("new");
+    if (currentTrip) {
+      setFrontAmt(currentTrip.nassauFront || frontAmt);
+      setBackAmt(currentTrip.nassauBack || backAmt);
+      setOverallAmt(currentTrip.nassauOverall || overallAmt);
+    }
+  };
+
+  const startEditMatch = (m: NassauMatch) => {
+    setEditingMatchId(m.id);
+    setMType(m.type === "1v1" ? "1v1" : "2v2");
+    setMFormat(m.format === "aggregate" ? "aggregate" : "best_ball");
+    setMHcp(m.handicapMode === "off_low" ? "off_low" : "full");
+    setMSideA([...(m.sideA?.playerIds || [])]);
+    setMSideB([...(m.sideB?.playerIds || [])]);
+    setFrontAmt(m.frontAmount);
+    setBackAmt(m.backAmount);
+    setOverallAmt(m.overallAmount);
+  };
+
+  const matchSideSize = mType === "1v1" ? 1 : 2;
+
+  const toggleMatchSide = (pid: string, side: "A" | "B") => {
+    const cur = side === "A" ? mSideA : mSideB;
+    const setCur = side === "A" ? setMSideA : setMSideB;
+    const setOther = side === "A" ? setMSideB : setMSideA;
+    if (cur.includes(pid)) {
+      setCur(cur.filter((x) => x !== pid));
+      return;
+    }
+    let next = [...cur, pid];
+    // Side is full: the newest pick replaces the oldest.
+    if (next.length > matchSideSize) next = next.slice(next.length - matchSideSize);
+    setCur(next);
+    setOther((prev) => prev.filter((x) => x !== pid));
+  };
+
+  const playerNamesOf = (ids: string[]) =>
+    ids
+      .map((id) => currentTrip?.players.find((p) => p.id === id)?.name)
+      .filter(Boolean)
+      .join(" & ");
+
+  const saveMatch = async () => {
+    if (!currentTrip || !editingMatchId) return;
+    if (mSideA.length !== matchSideSize || mSideB.length !== matchSideSize) {
+      return alert(mType === "1v1" ? "Pick 1 player for each side" : "Pick 2 players for each side");
+    }
+    const existing = currentTrip.nassauMatches || [];
+    const prev = existing.find((m) => m.id === editingMatchId);
+    const sameIds = (a: string[] = [], b: string[] = []) =>
+      a.length === b.length && a.every((x) => b.includes(x));
+    const keepName = (side: NassauMatch["sideA"], ids: string[]) =>
+      side?.name && sameIds(side.playerIds, ids) ? { name: side.name, playerIds: ids } : { playerIds: ids };
+    const match: NassauMatch = {
+      id: prev?.id || crypto.randomUUID(),
+      type: mType,
+      format: mType === "2v2" ? mFormat : "best_ball",
+      handicapMode: mHcp,
+      sideA: keepName(prev?.sideA, mSideA),
+      sideB: keepName(prev?.sideB, mSideB),
+      frontAmount: Number(frontAmt) || 0,
+      backAmount: Number(backAmt) || 0,
+      overallAmount: Number(overallAmt) || 0,
+      presses: prev?.presses || [],
+    };
+    if (prev?.teamAId) match.teamAId = prev.teamAId;
+    if (prev?.teamBId) match.teamBId = prev.teamBId;
+    const updated = prev ? existing.map((m) => (m.id === prev.id ? match : m)) : [...existing, match];
+    await saveNassauMatches(currentTrip.id, updated);
+    await refreshTrips();
+    resetMatchForm();
+  };
+
+  const removeMatch = async (m: NassauMatch) => {
+    if (!currentTrip) return;
+    const label =
+      nassauSideName(m.sideA, currentTrip.players) + " vs " + nassauSideName(m.sideB, currentTrip.players);
+    if (!confirm("Remove the match " + label + "?")) return;
+    const updated = (currentTrip.nassauMatches || []).filter((x) => x.id !== m.id);
+    await saveNassauMatches(currentTrip.id, updated);
+    await refreshTrips();
+    if (editingMatchId === m.id) resetMatchForm();
+  };
+
+  const choiceClass = (on: boolean) =>
+    "py-2.5 rounded-lg border font-medium text-sm " +
+    (on ? "border-green-600 bg-green-50 text-green-800" : "border-slate-200 text-slate-700 bg-white");
+
+  const renderMatchBuilder = () => {
+    if (!currentTrip) return null;
+    const players = currentTrip.players;
+    if (editingMatchId === null) {
+      return (
+        <button
+          type="button"
+          onClick={startNewMatch}
+          disabled={players.length < 2}
+          className="w-full bg-slate-800 text-white font-medium py-3 rounded-lg disabled:opacity-40"
+        >
+          + Add Nassau Match
+        </button>
+      );
+    }
+    return (
+      <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-4">
+        <h2 className="font-semibold text-slate-700">
+          {editingMatchId === "new" ? "New Nassau Match" : "Edit Nassau Match"}
+        </h2>
+
+        <div>
+          <label className="block text-xs font-medium text-slate-600 mb-1">Match type</label>
+          <div className="grid grid-cols-2 gap-2">
+            {(["1v1", "2v2"] as const).map((t) => (
+              <button
+                key={t}
+                type="button"
+                onClick={() => {
+                  setMType(t);
+                  if (t === "1v1") {
+                    setMSideA((a) => a.slice(0, 1));
+                    setMSideB((b) => b.slice(0, 1));
+                  }
+                }}
+                className={choiceClass(mType === t)}
+              >
+                {t === "1v1" ? "1 vs 1" : "2 vs 2"}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {mType === "2v2" && (
+          <div>
+            <label className="block text-xs font-medium text-slate-600 mb-1">Team scoring</label>
+            <div className="grid grid-cols-2 gap-2">
+              {(["best_ball", "aggregate"] as const).map((fm) => (
+                <button key={fm} type="button" onClick={() => setMFormat(fm)} className={choiceClass(mFormat === fm)}>
+                  {fm === "best_ball" ? "Best Ball" : "Aggregate"}
+                </button>
+              ))}
+            </div>
+            <p className="text-xs text-slate-500 mt-1">
+              {mFormat === "best_ball"
+                ? "The lower net score of the two partners counts on each hole."
+                : "Both partners' net scores are added together on each hole."}
+            </p>
+          </div>
+        )}
+
+        <div>
+          <label className="block text-xs font-medium text-slate-600 mb-1">Handicap strokes (net)</label>
+          <div className="grid grid-cols-2 gap-2">
+            {(["full", "off_low"] as const).map((h) => (
+              <button key={h} type="button" onClick={() => setMHcp(h)} className={choiceClass(mHcp === h)}>
+                {h === "full" ? "Full handicaps" : "Off the low man"}
+              </button>
+            ))}
+          </div>
+          <p className="text-xs text-slate-500 mt-1">
+            {mHcp === "full"
+              ? "Each player gets strokes from their full course handicap, by hole handicap."
+              : "Each player gets the difference from the lowest handicap in this match."}
+          </p>
+        </div>
+
+        <div>
+          <label className="block text-xs font-medium text-slate-600 mb-1">
+            Pick sides ({matchSideSize} per side)
+          </label>
+          <div className="border border-slate-200 rounded-lg divide-y">
+            {players.map((p) => {
+              const inA = mSideA.includes(p.id);
+              const inB = mSideB.includes(p.id);
+              return (
+                <div key={p.id} className="flex items-center justify-between gap-2 px-3 py-2">
+                  <div className="min-w-0">
+                    <div className="text-sm font-medium truncate">{p.name}</div>
+                    <div className="text-xs text-slate-400">CH {p.courseHandicap ?? "-"}</div>
+                  </div>
+                  <div className="flex gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => toggleMatchSide(p.id, "A")}
+                      className={
+                        "w-12 h-10 rounded-lg border font-semibold " +
+                        (inA ? "bg-green-700 border-green-700 text-white" : "border-slate-300 text-slate-600 bg-white")
+                      }
+                    >
+                      A
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => toggleMatchSide(p.id, "B")}
+                      className={
+                        "w-12 h-10 rounded-lg border font-semibold " +
+                        (inB ? "bg-slate-800 border-slate-800 text-white" : "border-slate-300 text-slate-600 bg-white")
+                      }
+                    >
+                      B
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          <div className="text-xs text-slate-600 mt-2 space-y-0.5">
+            <div>Side A: {playerNamesOf(mSideA) || "-"}</div>
+            <div>Side B: {playerNamesOf(mSideB) || "-"}</div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-3 gap-2">
+          <div>
+            <label className="text-xs text-slate-500">Front $</label>
+            <input
+              type="number"
+              value={frontAmt}
+              onChange={(e) => setFrontAmt(Number(e.target.value))}
+              className="w-full border border-slate-300 rounded-lg px-2 py-2 text-base"
+            />
+          </div>
+          <div>
+            <label className="text-xs text-slate-500">Back $</label>
+            <input
+              type="number"
+              value={backAmt}
+              onChange={(e) => setBackAmt(Number(e.target.value))}
+              className="w-full border border-slate-300 rounded-lg px-2 py-2 text-base"
+            />
+          </div>
+          <div>
+            <label className="text-xs text-slate-500">Overall $</label>
+            <input
+              type="number"
+              value={overallAmt}
+              onChange={(e) => setOverallAmt(Number(e.target.value))}
+              className="w-full border border-slate-300 rounded-lg px-2 py-2 text-base"
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3">
+          <button
+            type="button"
+            onClick={resetMatchForm}
+            className="w-full border border-slate-300 text-slate-700 font-medium py-2.5 rounded-lg bg-white"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={saveMatch}
+            className="w-full bg-green-700 text-white font-medium py-2.5 rounded-lg"
+          >
+            Save Match
+          </button>
+        </div>
+      </div>
+    );
+  };
+
+  const renderMatchCard = (
+    m: NassauMatch,
+    opts: { showStatus: boolean; editable: boolean; showJunk?: boolean }
+  ) => {
+    if (!currentTrip) return null;
+    const players = currentTrip.players;
+    const sideAIds = m.sideA?.playerIds || [];
+    const sideBIds = m.sideB?.playerIds || [];
+    const nameA = nassauSideName(m.sideA, players);
+    const nameB = nassauSideName(m.sideB, players);
+    const course = getCourseById(currentTrip.courseId) || FOREST_CREEK_NORTH;
+    const result = calculateNassauMatch(
+      { id: "A", name: nameA, playerIds: sideAIds },
+      { id: "B", name: nameB, playerIds: sideBIds },
+      players,
+      currentTrip.rounds,
+      course,
+      m.frontAmount,
+      m.backAmount,
+      m.overallAmount,
+      currentTrip.nassauPress || "none",
+      m.presses || [],
+      { format: m.format, handicapMode: m.handicapMode }
+    );
+    const typeLabel = m.type === "1v1" ? "1 vs 1" : "2 vs 2";
+    const formatLabel = m.type === "1v1" ? "Individual" : m.format === "aggregate" ? "Aggregate" : "Best Ball";
+    const hcpLabel = m.handicapMode === "off_low" ? "off the low man" : "full handicaps";
+    const net = result.moneyA - result.moneyB;
+    const money = (v: number) => (v > 0 ? "+$" + v : v < 0 ? "-$" + Math.abs(v) : "$0");
+    const junkFor = (ids: string[]) =>
+      ids.reduce((sum, pid) => {
+        const round = currentTrip.rounds.find((r) => r.playerId === pid);
+        return sum + (round?.scores.reduce((s, hs) => s + (hs.junk || 0), 0) || 0);
+      }, 0);
+    const junkAmt = currentTrip.junkAmount || 0;
+
+    return (
+      <div key={m.id} className="bg-white rounded-xl border border-slate-200 p-4 text-sm">
+        <div className="flex justify-between items-start gap-2">
+          <div className="min-w-0">
+            <div className="font-semibold">
+              {nameA} vs {nameB}
+            </div>
+            <div className="text-xs text-slate-500 mt-0.5">
+              {typeLabel} · {formatLabel} · Net, {hcpLabel}
+            </div>
+            <div className="text-xs text-slate-500">
+              Front {"$" + m.frontAmount} · Back {"$" + m.backAmount} · Overall {"$" + m.overallAmount}
+            </div>
+          </div>
+          {opts.editable && (
+            <div className="flex flex-col gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => startEditMatch(m)}
+                className="text-sm text-green-700 font-medium border border-green-200 rounded-md px-3 py-1.5"
+              >
+                Edit
+              </button>
+              <button
+                type="button"
+                onClick={() => removeMatch(m)}
+                className="text-sm text-red-600 font-medium border border-red-200 rounded-md px-3 py-1.5"
+              >
+                Remove
+              </button>
+            </div>
+          )}
+        </div>
+
+        {opts.showStatus && (
+          <>
+            <div className="space-y-1 mt-3">
+              <div className="flex justify-between gap-2">
+                <span>Front 9</span>
+                <span className="font-medium text-right">{result.front.status}</span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span>Back 9</span>
+                <span className="font-medium text-right">{result.back.status}</span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span>Overall</span>
+                <span className="font-medium text-right">{result.overall.status}</span>
+              </div>
+            </div>
+            {result.presses.length > 0 && (
+              <div className="mt-2 pt-2 border-t">
+                <div className="text-xs font-semibold text-slate-500 mb-1">Presses</div>
+                {result.presses.map((pr, i) => (
+                  <div key={i} className="flex justify-between gap-2 text-xs">
+                    <span>
+                      {pr.side === "front" ? "Front" : "Back"} press (hole {pr.startHole})
+                    </span>
+                    <span>
+                      {pr.status} · {"$" + pr.amount}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+            {opts.showJunk && currentTrip.junkAllowed && (
+              <div className="mt-2 pt-2 border-t">
+                <div className="text-xs font-semibold text-slate-500 mb-1">Junk (cumulative)</div>
+                <div className="flex justify-between text-xs">
+                  <span>{nameA}</span>
+                  <span>
+                    {junkFor(sideAIds)} junk · {"$" + (junkFor(sideAIds) * junkAmt).toFixed(0)}
+                  </span>
+                </div>
+                <div className="flex justify-between text-xs">
+                  <span>{nameB}</span>
+                  <span>
+                    {junkFor(sideBIds)} junk · {"$" + (junkFor(sideBIds) * junkAmt).toFixed(0)}
+                  </span>
+                </div>
+              </div>
+            )}
+            <div className="mt-3 pt-3 border-t">
+              <div className="flex justify-between">
+                <span>{nameA}</span>
+                <span className={net > 0 ? "text-green-700 font-medium" : ""}>{money(net)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span>{nameB}</span>
+                <span className={net < 0 ? "text-green-700 font-medium" : ""}>{money(-net)}</span>
+              </div>
+              <div className="text-xs text-slate-500 mt-1">
+                Net for this match (front, back, overall and presses)
+              </div>
+            </div>
+          </>
+        )}
+      </div>
+    );
+  };
+
   const handleJoinByCode = async () => {
     const code = joinInviteCode.trim().toUpperCase();
     if (!code) return alert("Enter an invite code");
@@ -317,6 +738,7 @@ export default function Home() {
 
   const openTrip = (id: string) => {
     setEditingPlayerId(null);
+    setEditingMatchId(null);
     setCurrentTripId(id);
     setScreen("dashboard");
   };
@@ -425,7 +847,7 @@ export default function Home() {
                       className="accent-green-700"
                     />
                     <span className="text-sm font-medium capitalize">
-                      {g === "nassau" ? "Nassau (Best Ball)" : g}
+                      {g === "nassau" ? "Nassau" : g}
                     </span>
                   </label>
                 ))}
@@ -755,7 +1177,7 @@ export default function Home() {
                     }}
                     className="accent-green-700"
                   />
-                  <span className="font-medium capitalize">{g === "nassau" ? "Nassau (Best Ball)" : g}</span>
+                  <span className="font-medium capitalize">{g === "nassau" ? "Nassau" : g}</span>
                 </label>
               ))}
             </div>
@@ -1045,91 +1467,19 @@ export default function Home() {
             </button>
           </div>
 
-          {/* Team creation if Nassau selected */}
-          {hasNassau && currentTrip.players.length >= 2 && (
-            <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
-              <h2 className="font-semibold text-slate-700">Create Teams (Nassau)</h2>
-              <p className="text-xs text-slate-500">
-                {currentTrip.players.length === 4
-                  ? "Select 2 players for Team A. The other 2 will automatically become Team B."
-                  : "Select 2 players for a team."}
-              </p>
-              <input
-                value={newTeamName}
-                onChange={(e) => setNewTeamName(e.target.value)}
-                placeholder="Team A name (optional)"
-                className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
-              />
-              <div className="space-y-1 max-h-40 overflow-y-auto">
-                {currentTrip.players.map((p) => (
-                  <label key={p.id} className="flex items-center gap-2 text-sm">
-                    <input
-                      type="checkbox"
-                      checked={selectedPlayers.includes(p.id)}
-                      onChange={() => {
-                        setSelectedPlayers((prev) => {
-                          if (prev.includes(p.id)) return prev.filter((x) => x !== p.id);
-                          if (prev.length >= 2) return prev; // max 2
-                          return [...prev, p.id];
-                        });
-                      }}
-                    />
-                    {p.name}
-                  </label>
-                ))}
-              </div>
-              <button
-                onClick={async () => {
-                  if (selectedPlayers.length !== 2) {
-                    alert("Select exactly 2 players for Team A");
-                    return;
-                  }
-                  const teamAName = newTeamName.trim() || "Team A";
-                  const teamA: Team = {
-                    id: crypto.randomUUID(),
-                    name: teamAName,
-                    playerIds: selectedPlayers,
-                  };
-
-                  let newTeams = [...teams, teamA];
-
-                  // If exactly 4 players, auto-create Team B with the remaining two
-                  if (currentTrip.players.length === 4) {
-                    const remaining = currentTrip.players
-                      .map((p) => p.id)
-                      .filter((id) => !selectedPlayers.includes(id));
-                    if (remaining.length === 2) {
-                      const teamB: Team = {
-                        id: crypto.randomUUID(),
-                        name: "Team B",
-                        playerIds: remaining,
-                      };
-                      newTeams = [...newTeams, teamB];
-                    }
-                  }
-
-                  await saveTeams(currentTrip.id, newTeams);
-                  await refreshTrips();
-                  setNewTeamName("");
-                  setSelectedPlayers([]);
-                }}
-                className="w-full bg-slate-800 text-white font-medium py-2 rounded-lg text-sm"
-              >
-                {currentTrip.players.length === 4 ? "Create Both Teams" : "Create Team"}
-              </button>
-              {teams.length > 0 && (
-                <div className="text-sm text-slate-600 space-y-1">
-                  {teams.map((t) => (
-                    <div key={t.id}>
-                      <span className="font-medium">{t.name}:</span>{" "}
-                      {t.playerIds
-                        .map((id) => currentTrip.players.find((p) => p.id === id)?.name)
-                        .filter(Boolean)
-                        .join(", ")}
-                    </div>
-                  ))}
-                </div>
+          {/* Nassau matches: any number of players, 1 vs 1 or 2 vs 2 */}
+          {hasNassau && (
+            <div className="space-y-3">
+              <h2 className="text-sm font-semibold text-slate-500 uppercase">
+                Nassau Matches ({(currentTrip.nassauMatches || []).length})
+              </h2>
+              {currentTrip.players.length < 2 && editingMatchId === null && (
+                <p className="text-xs text-slate-500">Add at least 2 players to set up matches.</p>
               )}
+              {(currentTrip.nassauMatches || []).map((m) =>
+                renderMatchCard(m, { showStatus: false, editable: true })
+              )}
+              {renderMatchBuilder()}
             </div>
           )}
         </div>
@@ -1346,6 +1696,25 @@ export default function Home() {
       teamGroups.push({ name: "", players: currentTrip.players });
     }
 
+    // Manual presses ("Press when Pissed") are per match, using that match's amounts.
+    const togglePress = async (matchId: string) => {
+      const side: "front" | "back" = currentHole <= 9 ? "front" : "back";
+      const updated = (currentTrip.nassauMatches || []).map((m) => {
+        if (m.id !== matchId) return m;
+        const existing = m.presses || [];
+        const already = existing.some((p) => p.startHole === currentHole);
+        const amount = side === "front" ? m.frontAmount : m.backAmount;
+        return {
+          ...m,
+          presses: already
+            ? existing.filter((p) => p.startHole !== currentHole)
+            : [...existing, { id: crypto.randomUUID(), startHole: currentHole, side, amount }],
+        };
+      });
+      await saveNassauMatches(currentTripId!, updated);
+      await refreshTrips();
+    };
+
     return (
       <div className="min-h-screen flex flex-col max-w-md mx-auto bg-slate-50">
         <Header title="Score Entry" onBack={() => setScreen("dashboard")} />
@@ -1363,32 +1732,28 @@ export default function Home() {
         </div>
 
         <div className="flex-1 p-4 space-y-4 overflow-y-auto">
-          {isNassau && currentTrip.nassauPress === "pissed" && (
-            <label className="flex items-center gap-2 text-sm bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
-              <input
-                type="checkbox"
-                checked={manualPressHole === currentHole}
-                onChange={async () => {
-                  const match = (currentTrip.nassauMatches || [])[0];
-                  if (!match) return;
-                  const side: "front" | "back" = currentHole <= 9 ? "front" : "back";
-                  const amount = side === "front" ? (currentTrip.nassauFront || 0) : (currentTrip.nassauBack || 0);
-                  const existing = match.presses || [];
-                  const already = existing.some((p) => p.startHole === currentHole);
-                  const next = already
-                    ? existing.filter((p) => p.startHole !== currentHole)
-                    : [...existing, { id: crypto.randomUUID(), startHole: currentHole, side, amount }];
-                  const updated = (currentTrip.nassauMatches || []).map((m) =>
-                    m.id === match.id ? { ...m, presses: next } : m
-                  );
-                  await saveNassauMatches(currentTripId!, updated);
-                  await refreshTrips();
-                  setManualPressHole(already ? null : currentHole);
-                }}
-                className="accent-amber-600"
-              />
-              Press when Pissed — start new bet on hole {currentHole}
-            </label>
+          {isNassau && currentTrip.nassauPress === "pissed" && (currentTrip.nassauMatches || []).length > 0 && (
+            <div className="bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 space-y-1">
+              <div className="text-xs font-semibold text-amber-800">
+                Press when Pissed: start a new bet on hole {currentHole}
+              </div>
+              {(currentTrip.nassauMatches || []).map((m) => {
+                const pressed = (m.presses || []).some((p) => p.startHole === currentHole);
+                return (
+                  <label key={m.id} className="flex items-center gap-3 text-sm py-1.5">
+                    <input
+                      type="checkbox"
+                      checked={pressed}
+                      onChange={() => togglePress(m.id)}
+                      className="accent-amber-600 w-5 h-5"
+                    />
+                    <span>
+                      {nassauSideName(m.sideA, currentTrip.players)} vs {nassauSideName(m.sideB, currentTrip.players)}
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
           )}
           {currentTrip.players.length === 0 && (
             <p className="text-center text-slate-500 py-8">
@@ -1407,17 +1772,11 @@ export default function Home() {
                 const round = currentTrip.rounds.find((r) => r.playerId === player.id);
                 const hs = round?.scores.find((s) => s.hole === currentHole);
                 const score = hs?.score ?? null;
-                const getsStroke = (() => {
-                  if (!isNassau || player.courseHandicap === undefined) return false;
-                  const matchPlayers = teams.flatMap((t) =>
-                    t.playerIds.map((id) => currentTrip.players.find((p) => p.id === id)).filter(Boolean)
-                  ) as typeof currentTrip.players;
-                  const lowest = matchPlayers.length > 0
-                    ? Math.min(...matchPlayers.map((p) => p.courseHandicap ?? 999))
+                // Strokes this player gets on this hole from their full course handicap.
+                const strokesHere =
+                  isNassau && player.courseHandicap !== undefined
+                    ? netStrokesOnHole(player.courseHandicap, hole.strokeIndex)
                     : 0;
-                  const rel = Math.max(0, player.courseHandicap - lowest);
-                  return strokesOnHole(rel, hole.strokeIndex) > 0;
-                })();
 
                 return (
                   <div
@@ -1427,7 +1786,12 @@ export default function Home() {
                     <div className="flex justify-between items-center mb-3">
                       <span className="font-semibold">
                         {player.name}
-                        {getsStroke && <span className="text-green-700 ml-1">*</span>}
+                        {strokesHere > 0 && (
+                          <span className="text-green-700 ml-1">{"*".repeat(strokesHere)}</span>
+                        )}
+                        {strokesHere < 0 && (
+                          <span className="text-red-600 ml-1 text-xs">(gives {-strokesHere})</span>
+                        )}
                       </span>
                       <span className="text-xs text-slate-500">
                         CH {player.courseHandicap}
@@ -1661,7 +2025,6 @@ export default function Home() {
 
   // NASSAU
   if (screen === "nassau" && currentTrip) {
-    const course = getCourseById(currentTrip.courseId) || FOREST_CREEK_NORTH;
     const teams = currentTrip.teams || [];
     const matches = currentTrip.nassauMatches || [];
 
@@ -1673,8 +2036,8 @@ export default function Home() {
 
     const saveEditTeam = async () => {
       if (!editingTeamId) return;
-      if (!editTeamName.trim() || editTeamPlayers.length < 2 || editTeamPlayers.length > 4) {
-        alert("Team needs a name and 2 or 4 players");
+      if (!editTeamName.trim() || editTeamPlayers.length < 1) {
+        alert("Team needs a name and at least 1 player");
         return;
       }
       const updated = teams.map((t) =>
@@ -1687,271 +2050,115 @@ export default function Home() {
       setEditingTeamId(null);
     };
 
-    const createMatch = async () => {
-      if (!matchTeamA || !matchTeamB || matchTeamA === matchTeamB) {
-        alert("Select two different teams");
-        return;
-      }
-      const match: NassauMatch = {
-        id: crypto.randomUUID(),
-        teamAId: matchTeamA,
-        teamBId: matchTeamB,
-        frontAmount: Number(frontAmt) || 0,
-        backAmount: Number(backAmt) || 0,
-        overallAmount: Number(overallAmt) || 0,
-      };
-      const updated = [...matches, match];
-      await saveNassauMatches(currentTrip.id, updated);
-      await refreshTrips();
-      setMatchTeamA("");
-      setMatchTeamB("");
-    };
-
     const deleteTeam = async (teamId: string) => {
+      if (!confirm("Remove this saved team? Matches keep their players.")) return;
       const updated = teams.filter((t) => t.id !== teamId);
       await saveTeams(currentTrip.id, updated);
-      const updatedMatches = matches.filter(
-        (m) => m.teamAId !== teamId && m.teamBId !== teamId
-      );
-      await saveNassauMatches(currentTrip.id, updatedMatches);
-      await refreshTrips();
-    };
-
-    const deleteMatch = async (matchId: string) => {
-      const updated = matches.filter((m) => m.id !== matchId);
-      await saveNassauMatches(currentTrip.id, updated);
+      // Matches carry their own sides now, so save them as-is (this also
+      // stores sides for matches that were set up from teams in older games).
+      await saveNassauMatches(currentTrip.id, matches);
       await refreshTrips();
     };
 
     return (
       <div className="min-h-screen flex flex-col max-w-md mx-auto bg-slate-50">
-        <Header title="Nassau (Best Ball)" onBack={() => setScreen("dashboard")} />
+        <Header title="Nassau" onBack={() => setScreen("dashboard")} />
 
-        <div className="flex-1 p-4 space-y-6">
-          {/* Existing Teams */}
-          <div>
-            <h2 className="text-sm font-semibold text-slate-500 uppercase mb-2">Teams</h2>
-            {teams.length === 0 && (
-              <p className="text-sm text-slate-500 mb-2">No teams yet. Add players first, then create teams on the previous screen or below.</p>
-            )}
-            <div className="bg-white rounded-xl border border-slate-200 divide-y">
-              {teams.map((t) => (
-                <div key={t.id} className="px-4 py-3">
-                  {editingTeamId === t.id ? (
-                    <div className="space-y-2">
-                      <input
-                        value={editTeamName}
-                        onChange={(e) => setEditTeamName(e.target.value)}
-                        className="w-full border border-slate-300 rounded px-2 py-1 text-sm"
-                      />
-                      <div className="space-y-1 max-h-32 overflow-y-auto">
-                        {currentTrip.players.map((p) => (
-                          <label key={p.id} className="flex items-center gap-2 text-sm">
-                            <input
-                              type="checkbox"
-                              checked={editTeamPlayers.includes(p.id)}
-                              onChange={() => {
-                                setEditTeamPlayers((prev) =>
-                                  prev.includes(p.id)
-                                    ? prev.filter((x) => x !== p.id)
-                                    : [...prev, p.id]
-                                );
-                              }}
-                            />
-                            {p.name}
-                          </label>
-                        ))}
-                      </div>
-                      <div className="flex gap-2">
-                        <button
-                          onClick={saveEditTeam}
-                          className="text-sm bg-green-700 text-white px-3 py-1 rounded"
-                        >
-                          Save
-                        </button>
-                        <button
-                          onClick={() => setEditingTeamId(null)}
-                          className="text-sm text-slate-500"
-                        >
-                          Cancel
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="flex justify-between items-center">
-                      <div>
-                        <div className="font-medium">{t.name}</div>
-                        <div className="text-xs text-slate-500">
-                          {t.playerIds
-                            .map((id) => currentTrip.players.find((p) => p.id === id)?.name)
-                            .filter(Boolean)
-                            .join(", ")}
-                        </div>
-                      </div>
-                      <div className="flex gap-2">
-                        <button
-                          onClick={() => startEditTeam(t)}
-                          className="text-xs text-green-700"
-                        >
-                          Edit
-                        </button>
-                        <button
-                          onClick={() => deleteTeam(t.id)}
-                          className="text-xs text-red-500"
-                        >
-                          Remove
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-          </div>
+        <div className="flex-1 p-4 space-y-4">
+          <p className="text-xs text-slate-500">
+            Every match is scored on net scores. Set up as many 1 vs 1 or 2 vs 2 matches as you like; a player can be in more than one.
+          </p>
 
-          {/* Set Nassau Match */}
-          {teams.length >= 2 && (
-            <div className="bg-white rounded-xl border border-slate-200 p-4">
-              <h2 className="font-semibold text-slate-700 mb-3">Set Nassau Match</h2>
-              <div className="grid grid-cols-2 gap-2 mb-3">
-                <select
-                  value={matchTeamA}
-                  onChange={(e) => setMatchTeamA(e.target.value)}
-                  className="border border-slate-300 rounded-lg px-2 py-2 text-sm"
-                >
-                  <option value="">Team A</option>
-                  {teams.map((t) => (
-                    <option key={t.id} value={t.id}>{t.name}</option>
-                  ))}
-                </select>
-                <select
-                  value={matchTeamB}
-                  onChange={(e) => setMatchTeamB(e.target.value)}
-                  className="border border-slate-300 rounded-lg px-2 py-2 text-sm"
-                >
-                  <option value="">Team B</option>
-                  {teams.map((t) => (
-                    <option key={t.id} value={t.id}>{t.name}</option>
-                  ))}
-                </select>
-              </div>
-              <div className="grid grid-cols-3 gap-2 mb-3">
-                <div>
-                  <label className="text-xs text-slate-500">Front $</label>
-                  <input
-                    type="number"
-                    value={frontAmt}
-                    onChange={(e) => setFrontAmt(Number(e.target.value))}
-                    className="w-full border border-slate-300 rounded px-2 py-1 text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="text-xs text-slate-500">Back $</label>
-                  <input
-                    type="number"
-                    value={backAmt}
-                    onChange={(e) => setBackAmt(Number(e.target.value))}
-                    className="w-full border border-slate-300 rounded px-2 py-1 text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="text-xs text-slate-500">Overall $</label>
-                  <input
-                    type="number"
-                    value={overallAmt}
-                    onChange={(e) => setOverallAmt(Number(e.target.value))}
-                    className="w-full border border-slate-300 rounded px-2 py-1 text-sm"
-                  />
-                </div>
-              </div>
-              <button
-                onClick={createMatch}
-                className="w-full bg-slate-800 text-white font-medium py-2 rounded-lg text-sm"
-              >
-                Create Match
-              </button>
+          {renderMatchBuilder()}
+
+          {matches.length === 0 && editingMatchId === null && (
+            <div className="text-center text-slate-500 text-sm py-6">
+              {currentTrip.players.length < 2
+                ? "Add at least 2 players first, then set up matches."
+                : "No matches yet. Tap + Add Nassau Match to set one up."}
             </div>
           )}
 
-          {/* Matches / Results */}
-          {matches.map((m) => {
-            const teamA = teams.find((t) => t.id === m.teamAId);
-            const teamB = teams.find((t) => t.id === m.teamBId);
-            if (!teamA || !teamB) return null;
-            const result = calculateNassauMatch(
-              teamA,
-              teamB,
-              currentTrip.players,
-              currentTrip.rounds,
-              course,
-              m.frontAmount,
-              m.backAmount,
-              m.overallAmount,
-              currentTrip.nassauPress || "none",
-              m.presses || []
-            );
-            return (
-              <div key={m.id} className="bg-white rounded-xl border border-slate-200 p-4">
-                <div className="flex justify-between items-start mb-2">
-                  <div className="font-semibold">
-                    {teamA.name} vs {teamB.name}
-                  </div>
-                  <button
-                    onClick={() => deleteMatch(m.id)}
-                    className="text-xs text-red-500"
-                  >
-                    Remove
-                  </button>
-                </div>
-                <div className="text-xs text-slate-500 mb-3">
-                  Front ${m.frontAmount} · Back ${m.backAmount} · Overall ${m.overallAmount}
-                </div>
-                <div className="space-y-1 text-sm">
-                  <div className="flex justify-between">
-                    <span>Front 9</span>
-                    <span className="font-medium">{result.front.status}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span>Back 9</span>
-                    <span className="font-medium">{result.back.status}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span>Overall</span>
-                    <span className="font-medium">{result.overall.status}</span>
-                  </div>
-                  {result.presses.length > 0 && (
-                    <div className="mt-2 pt-2 border-t">
-                      <div className="text-xs font-semibold text-slate-500 mb-1">Presses</div>
-                      {result.presses.map((pr, i) => (
-                        <div key={i} className="flex justify-between text-xs">
-                          <span>{pr.side === "front" ? "Front" : "Back"} press (hole {pr.startHole})</span>
-                          <span>{pr.status} · ${pr.amount}</span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-                <div className="mt-3 pt-3 border-t text-sm">
-                  <div className="flex justify-between">
-                    <span>{teamA.name}</span>
-                    <span className={result.moneyA > 0 ? "text-green-700 font-medium" : ""}>
-                      {result.moneyA > 0 ? `+$${result.moneyA}` : result.moneyA < 0 ? `-$${Math.abs(result.moneyA)}` : "$0"}
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span>{teamB.name}</span>
-                    <span className={result.moneyB > 0 ? "text-green-700 font-medium" : ""}>
-                      {result.moneyB > 0 ? `+$${result.moneyB}` : result.moneyB < 0 ? `-$${Math.abs(result.moneyB)}` : "$0"}
-                    </span>
-                  </div>
-                </div>
-              </div>
-            );
-          })}
+          {matches.map((m) => renderMatchCard(m, { showStatus: true, editable: true }))}
 
-          {matches.length === 0 && teams.length === 0 && (
-            <div className="text-center text-slate-500 text-sm py-8">
-              Create teams (2 or 4 players), then set up Nassau matches with fixed amounts for front, back, and overall.
+          {/* Saved teams (older games / score-entry groups) */}
+          {teams.length > 0 && (
+            <div>
+              <h2 className="text-sm font-semibold text-slate-500 uppercase mb-1">Saved Teams</h2>
+              <p className="text-xs text-slate-500 mb-2">Used to group players on score entry. Matches keep their own players.</p>
+              <div className="bg-white rounded-xl border border-slate-200 divide-y">
+                {teams.map((t) => (
+                  <div key={t.id} className="px-4 py-3">
+                    {editingTeamId === t.id ? (
+                      <div className="space-y-2">
+                        <input
+                          value={editTeamName}
+                          onChange={(e) => setEditTeamName(e.target.value)}
+                          className="w-full border border-slate-300 rounded px-2 py-1 text-sm"
+                        />
+                        <div className="space-y-1 max-h-32 overflow-y-auto">
+                          {currentTrip.players.map((p) => (
+                            <label key={p.id} className="flex items-center gap-2 text-sm">
+                              <input
+                                type="checkbox"
+                                checked={editTeamPlayers.includes(p.id)}
+                                onChange={() => {
+                                  setEditTeamPlayers((prev) =>
+                                    prev.includes(p.id)
+                                      ? prev.filter((x) => x !== p.id)
+                                      : [...prev, p.id]
+                                  );
+                                }}
+                              />
+                              {p.name}
+                            </label>
+                          ))}
+                        </div>
+                        <div className="flex gap-2">
+                          <button
+                            onClick={saveEditTeam}
+                            className="text-sm bg-green-700 text-white px-3 py-1 rounded"
+                          >
+                            Save
+                          </button>
+                          <button
+                            onClick={() => setEditingTeamId(null)}
+                            className="text-sm text-slate-500"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex justify-between items-center">
+                        <div>
+                          <div className="font-medium">{t.name}</div>
+                          <div className="text-xs text-slate-500">
+                            {t.playerIds
+                              .map((id) => currentTrip.players.find((p) => p.id === id)?.name)
+                              .filter(Boolean)
+                              .join(", ")}
+                          </div>
+                        </div>
+                        <div className="flex gap-2">
+                          <button
+                            onClick={() => startEditTeam(t)}
+                            className="text-xs text-green-700"
+                          >
+                            Edit
+                          </button>
+                          <button
+                            onClick={() => deleteTeam(t.id)}
+                            className="text-xs text-red-500"
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
             </div>
           )}
         </div>
@@ -2123,88 +2330,9 @@ export default function Home() {
             <div>
               <h2 className="text-sm font-semibold text-slate-500 uppercase mb-2">Nassau</h2>
               <div className="space-y-3">
-                {(currentTrip.nassauMatches || []).map((m) => {
-                  const teamA = (currentTrip.teams || []).find((t) => t.id === m.teamAId);
-                  const teamB = (currentTrip.teams || []).find((t) => t.id === m.teamBId);
-                  if (!teamA || !teamB) return null;
-                  const result = calculateNassauMatch(
-                    teamA,
-                    teamB,
-                    currentTrip.players,
-                    currentTrip.rounds,
-                    getCourseById(currentTrip.courseId) || FOREST_CREEK_NORTH,
-                    m.frontAmount,
-                    m.backAmount,
-                    m.overallAmount,
-                    currentTrip.nassauPress || "none",
-                    m.presses || []
-                  );
-                  return (
-                    <div key={m.id} className="bg-white rounded-xl border border-slate-200 p-4 text-sm">
-                      <div className="font-semibold mb-2">{teamA.name} vs {teamB.name}</div>
-                      <div className="space-y-1 text-slate-700">
-                        <div className="flex justify-between"><span>Front</span><span>{result.front.status}</span></div>
-                        <div className="flex justify-between"><span>Back</span><span>{result.back.status}</span></div>
-                        <div className="flex justify-between"><span>Overall</span><span>{result.overall.status}</span></div>
-                        {result.presses.length > 0 && (
-                          <div className="mt-2 pt-2 border-t">
-                            <div className="text-xs font-semibold text-slate-500 mb-1">Presses</div>
-                            {result.presses.map((pr, i) => (
-                              <div key={i} className="flex justify-between text-xs">
-                                <span>{pr.side === "front" ? "Front" : "Back"} press (hole {pr.startHole})</span>
-                                <span>{pr.status}</span>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                        {currentTrip.junkAllowed && (
-                          <div className="mt-2 pt-2 border-t">
-                            <div className="text-xs font-semibold text-slate-500 mb-1">Junk (cumulative)</div>
-                            {(() => {
-                              const teamJunk = (team: typeof teamA) =>
-                                team.playerIds.reduce((sum, pid) => {
-                                  const round = currentTrip.rounds.find((r) => r.playerId === pid);
-                                  return sum + (round?.scores.reduce((s, hs) => s + (hs.junk || 0), 0) || 0);
-                                }, 0);
-                              const junkA = teamJunk(teamA);
-                              const junkB = teamJunk(teamB);
-                              const amt = currentTrip.junkAmount || 0;
-                              return (
-                                <>
-                                  <div className="flex justify-between text-xs">
-                                    <span>{teamA.name}</span>
-                                    <span>{junkA} junk · ${(junkA * amt).toFixed(0)}</span>
-                                  </div>
-                                  <div className="flex justify-between text-xs">
-                                    <span>{teamB.name}</span>
-                                    <span>{junkB} junk · ${(junkB * amt).toFixed(0)}</span>
-                                  </div>
-                                </>
-                              );
-                            })()}
-                          </div>
-                        )}
-                      </div>
-                      <div className="mt-2 pt-2 border-t text-sm">
-                        <div className="flex justify-between">
-                          <span>{teamA.name}</span>
-                          <span className={result.moneyA - result.moneyB > 0 ? "text-green-700 font-medium" : ""}>
-                            {result.moneyA - result.moneyB > 0 ? `+$${result.moneyA - result.moneyB}` : result.moneyA - result.moneyB < 0 ? `-$${Math.abs(result.moneyA - result.moneyB)}` : "$0"}
-                          </span>
-                        </div>
-                        <div className="flex justify-between">
-                          <span>{teamB.name}</span>
-                          <span className={result.moneyB - result.moneyA > 0 ? "text-green-700 font-medium" : ""}>
-                            {result.moneyB - result.moneyA > 0 ? `+$${result.moneyB - result.moneyA}` : result.moneyB - result.moneyA < 0 ? `-$${Math.abs(result.moneyB - result.moneyA)}` : "$0"}
-                          </span>
-                        </div>
-                        <div className="text-xs text-slate-500 mt-1">
-                          Total amount won (net of the three bets)
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
+                {(currentTrip.nassauMatches || []).map((m) =>
+                  renderMatchCard(m, { showStatus: true, editable: false, showJunk: true })
+                )}
               </div>
             </div>
           )}
