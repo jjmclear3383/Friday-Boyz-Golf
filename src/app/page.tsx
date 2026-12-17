@@ -36,6 +36,7 @@ import {
   normalizeScoreGroups,
 } from "@/lib/calculations";
 import { Team, NassauMatch } from "@/types";
+import type { NassauMatchResult, NassauSegmentResult } from "@/lib/calculations";
 
 // localStorage key for the "Who are you?" choice on this device, per trip.
 const ME_STORAGE_KEY = "friday-boyz-golf-me";
@@ -97,6 +98,7 @@ export default function Home() {
   const [editingTeamId, setEditingTeamId] = useState<string | null>(null);
   const [editTeamName, setEditTeamName] = useState("");
   const [editTeamPlayers, setEditTeamPlayers] = useState<string[]>([]);
+  const [openScorecards, setOpenScorecards] = useState<Record<string, boolean>>({});
 
   // Score-entry group selected on the score entry screen ("all" shows everyone)
   // "Who are you?" per trip, remembered on this device (tripId -> playerId)
@@ -612,7 +614,7 @@ export default function Home() {
 
   const renderMatchCard = (
     m: NassauMatch,
-    opts: { showStatus: boolean; editable: boolean; showJunk?: boolean }
+    opts: { showStatus: boolean; editable: boolean; showJunk?: boolean; scorecard?: boolean }
   ) => {
     if (!currentTrip) return null;
     const players = currentTrip.players;
@@ -680,6 +682,17 @@ export default function Home() {
           )}
         </div>
 
+        {opts.scorecard && (
+          <button
+            type="button"
+            onClick={() => setOpenScorecards((prev) => ({ ...prev, [m.id]: !prev[m.id] }))}
+            className="mt-3 w-full border border-green-200 text-green-700 font-medium py-2 rounded-lg text-sm bg-white"
+          >
+            {openScorecards[m.id] ? "Hide Scorecard" : "Show Scorecard"}
+          </button>
+        )}
+        {opts.scorecard && openScorecards[m.id] && renderScorecard(m, result, nameA, nameB)}
+
         {opts.showStatus && (
           <>
             <div className="space-y-1 mt-3">
@@ -743,6 +756,149 @@ export default function Home() {
             </div>
           </>
         )}
+      </div>
+    );
+  };
+
+
+  // Hole-by-hole scorecard for one Nassau match. Side scores and hole winners
+  // come straight from calculateNassauMatch (result.holes), so the highlight
+  // always matches the front / back / overall results.
+  const renderScorecard = (
+    m: NassauMatch,
+    result: NassauMatchResult,
+    nameA: string,
+    nameB: string
+  ) => {
+    if (!currentTrip) return null;
+    const trip = currentTrip;
+    const players = trip.players;
+    const course = getCourseById(trip.courseId) || FOREST_CREEK_NORTH;
+    const sideAIds = m.sideA?.playerIds || [];
+    const sideBIds = m.sideB?.playerIds || [];
+    const showPlayerRows = m.type !== "1v1" && m.format !== "aggregate";
+
+    // Individual net score, using the same strokes the match uses on that hole.
+    const playerNet = (pid: string, holeNum: number): number | null => {
+      const round = trip.rounds.find((r) => r.playerId === pid);
+      const hs = round?.scores.find((s) => s.hole === holeNum);
+      if (!hs || hs.score === null) return null;
+      const hole = course.holes.find((h) => h.number === holeNum);
+      if (!hole) return null;
+      return hs.score - nassauMatchStrokes(m, pid, players, hole.strokeIndex);
+    };
+    const sumSide = (key: "teamANet" | "teamBNet", from: number, to: number) => {
+      let total = 0;
+      let any = false;
+      for (let h = from; h <= to; h++) {
+        const v = result.holes[h - 1]?.[key];
+        if (v !== null && v !== undefined) {
+          total += v;
+          any = true;
+        }
+      }
+      return any ? String(total) : "";
+    };
+    const cell = (v: number | null | undefined) => (v === null || v === undefined ? "" : String(v));
+    const winClass = "bg-green-100 text-green-800 font-bold rounded";
+    const nameCol = "sticky left-0 bg-white text-left pr-2 pl-1 py-1 font-medium whitespace-nowrap max-w-[7.5rem] truncate";
+
+    const nine = (from: number, to: number, totalLabel: string, seg: NassauSegmentResult) => {
+      const holes = Array.from({ length: to - from + 1 }, (_, i) => from + i);
+      return (
+        <div key={from} className="overflow-x-auto border border-slate-200 rounded-lg">
+          <table className="w-full text-xs border-collapse">
+            <thead>
+              <tr className="bg-slate-50 text-slate-500">
+                <th className={nameCol + " bg-slate-50"}>Hole</th>
+                {holes.map((h) => (
+                  <th key={h} className="px-1 py-1 font-medium text-center min-w-[1.75rem]">{h}</th>
+                ))}
+                <th className="px-1 py-1 font-semibold text-center min-w-[2rem]">{totalLabel}</th>
+              </tr>
+              <tr className="text-slate-400">
+                <td className={nameCol}>Par</td>
+                {holes.map((h) => (
+                  <td key={h} className="px-1 py-0.5 text-center">
+                    {course.holes.find((x) => x.number === h)?.par ?? ""}
+                  </td>
+                ))}
+                <td className="px-1 py-0.5 text-center">
+                  {holes.reduce((s, h) => s + (course.holes.find((x) => x.number === h)?.par ?? 0), 0)}
+                </td>
+              </tr>
+            </thead>
+            <tbody>
+              <tr className="border-t border-slate-100">
+                <td className={nameCol + " text-slate-800"}>{nameA}</td>
+                {holes.map((h) => {
+                  const r = result.holes[h - 1];
+                  return (
+                    <td key={h} className="px-0.5 py-1 text-center">
+                      <span className={"inline-block min-w-[1.5rem] px-0.5 py-0.5 " + (r?.winner === "A" ? winClass : "")}>
+                        {cell(r?.teamANet)}
+                      </span>
+                    </td>
+                  );
+                })}
+                <td className="px-1 py-1 text-center font-semibold">{sumSide("teamANet", from, to)}</td>
+              </tr>
+              {showPlayerRows &&
+                sideAIds.map((pid) => (
+                  <tr key={"a-" + pid} className="text-[10px] text-slate-400">
+                    <td className={nameCol + " pl-3 font-normal"}>
+                      {players.find((p) => p.id === pid)?.name ?? ""}
+                    </td>
+                    {holes.map((h) => (
+                      <td key={h} className="px-0.5 py-0.5 text-center">{cell(playerNet(pid, h))}</td>
+                    ))}
+                    <td></td>
+                  </tr>
+                ))}
+              <tr className="border-t border-slate-100">
+                <td className={nameCol + " text-slate-800"}>{nameB}</td>
+                {holes.map((h) => {
+                  const r = result.holes[h - 1];
+                  return (
+                    <td key={h} className="px-0.5 py-1 text-center">
+                      <span className={"inline-block min-w-[1.5rem] px-0.5 py-0.5 " + (r?.winner === "B" ? winClass : "")}>
+                        {cell(r?.teamBNet)}
+                      </span>
+                    </td>
+                  );
+                })}
+                <td className="px-1 py-1 text-center font-semibold">{sumSide("teamBNet", from, to)}</td>
+              </tr>
+              {showPlayerRows &&
+                sideBIds.map((pid) => (
+                  <tr key={"b-" + pid} className="text-[10px] text-slate-400">
+                    <td className={nameCol + " pl-3 font-normal"}>
+                      {players.find((p) => p.id === pid)?.name ?? ""}
+                    </td>
+                    {holes.map((h) => (
+                      <td key={h} className="px-0.5 py-0.5 text-center">{cell(playerNet(pid, h))}</td>
+                    ))}
+                    <td></td>
+                  </tr>
+                ))}
+              <tr className="border-t border-slate-100 bg-slate-50">
+                <td className={nameCol + " bg-slate-50 text-slate-500"}>Status</td>
+                <td colSpan={holes.length} className="px-1 py-1 text-center text-slate-600">
+                  {seg.status}
+                </td>
+                <td></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      );
+    };
+
+    return (
+      <div className="mt-3 pt-3 border-t space-y-2">
+        <div className="text-xs text-slate-500">Net scores. The winning score on each hole is highlighted; halved holes are not.</div>
+        {nine(1, 9, "OUT", result.front)}
+        {nine(10, 18, "IN", result.back)}
       </div>
     );
   };
@@ -2419,7 +2575,7 @@ export default function Home() {
             </div>
           )}
 
-          {matches.map((m) => renderMatchCard(m, { showStatus: true, editable: true }))}
+          {matches.map((m) => renderMatchCard(m, { showStatus: true, editable: true, scorecard: true }))}
 
           {/* Saved teams (older games / score-entry groups) */}
           {teams.length > 0 && (
