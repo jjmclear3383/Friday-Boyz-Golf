@@ -804,7 +804,22 @@ export default function Home() {
     };
     const cell = (v: number | null | undefined) => (v === null || v === undefined ? "" : String(v));
     const winClass = "bg-green-100 text-green-800 font-bold rounded";
+    const junkOn = !!trip.junkAllowed;
+    const junkAmt = trip.junkAmount || 0;
+    // Junk recorded by a player on a hole. Stored as a count; 0 or missing means none.
+    const junkHole = (pid: string, h: number): number => {
+      const round = trip.rounds.find((r) => r.playerId === pid);
+      return round?.scores.find((x) => x.hole === h)?.junk || 0;
+    };
+    // Same sum the Results screen uses for "Junk (cumulative)".
+    const junkSum = (pid: string, from: number, to: number) => {
+      let t = 0;
+      for (let h = from; h <= to; h++) t += junkHole(pid, h);
+      return t;
+    };
+    const junkIds = [...sideAIds, ...sideBIds.filter((id) => !sideAIds.includes(id))];
     const nameCol = "sticky left-0 bg-white text-left pr-2 pl-1 py-1 font-medium whitespace-nowrap max-w-[7.5rem] truncate";
+    const junkNameCol = nameCol.replace("bg-white", "bg-amber-50");
 
     const nine = (from: number, to: number, totalLabel: string, seg: NassauSegmentResult) => {
       const holes = Array.from({ length: to - from + 1 }, (_, i) => from + i);
@@ -818,6 +833,9 @@ export default function Home() {
                   <th key={h} className={"px-1 py-1 font-medium text-center min-w-[1.75rem]" + (h === highlightHole ? " bg-amber-100 text-amber-900 rounded" : "")}>{h}</th>
                 ))}
                 <th className="px-1 py-1 font-semibold text-center min-w-[2rem]">{totalLabel}</th>
+                {junkOn && from === 10 && (
+                  <th className="px-1 py-1 font-semibold text-center min-w-[2rem]">TOT</th>
+                )}
               </tr>
               <tr className="text-slate-400">
                 <td className={nameCol}>Par</td>
@@ -829,6 +847,7 @@ export default function Home() {
                 <td className="px-1 py-0.5 text-center">
                   {holes.reduce((s, h) => s + (course.holes.find((x) => x.number === h)?.par ?? 0), 0)}
                 </td>
+                {junkOn && from === 10 && <td></td>}
               </tr>
             </thead>
             <tbody>
@@ -845,6 +864,7 @@ export default function Home() {
                   );
                 })}
                 <td className="px-1 py-1 text-center font-semibold">{sumSide("teamANet", from, to)}</td>
+                {junkOn && from === 10 && <td></td>}
               </tr>
               {showPlayerRows &&
                 sideAIds.map((pid) => (
@@ -856,6 +876,7 @@ export default function Home() {
                       <td key={h} className={"px-0.5 py-0.5 text-center" + (h === highlightHole ? " bg-amber-50" : "")}>{cell(playerNet(pid, h))}</td>
                     ))}
                     <td></td>
+                    {junkOn && from === 10 && <td></td>}
                   </tr>
                 ))}
               <tr className="border-t border-slate-100">
@@ -871,6 +892,7 @@ export default function Home() {
                   );
                 })}
                 <td className="px-1 py-1 text-center font-semibold">{sumSide("teamBNet", from, to)}</td>
+                {junkOn && from === 10 && <td></td>}
               </tr>
               {showPlayerRows &&
                 sideBIds.map((pid) => (
@@ -882,14 +904,52 @@ export default function Home() {
                       <td key={h} className={"px-0.5 py-0.5 text-center" + (h === highlightHole ? " bg-amber-50" : "")}>{cell(playerNet(pid, h))}</td>
                     ))}
                     <td></td>
+                    {junkOn && from === 10 && <td></td>}
                   </tr>
                 ))}
+              {junkOn && junkIds.length > 0 && (
+                <>
+                  <tr className="border-t-2 border-slate-200 bg-amber-50 text-[10px]">
+                    <td className={junkNameCol + " font-semibold text-amber-800 uppercase tracking-wide"}>Junk</td>
+                    {holes.map((h) => (
+                      <td key={h} className={"px-0.5 py-0.5" + (h === highlightHole ? " bg-amber-50" : "")}></td>
+                    ))}
+                    <td></td>
+                    {from === 10 && <td></td>}
+                  </tr>
+                  {junkIds.map((pid) => {
+                    const out = junkSum(pid, 1, 9);
+                    const inn = junkSum(pid, 10, 18);
+                    const sub = from === 1 ? out : inn;
+                    return (
+                      <tr key={"j-" + pid} className="bg-amber-50 text-[11px] text-slate-600">
+                        <td className={junkNameCol + " pl-3 font-normal"}>
+                          {players.find((p) => p.id === pid)?.name ?? ""}
+                        </td>
+                        {holes.map((h) => {
+                          const j = junkHole(pid, h);
+                          return (
+                            <td key={h} className={"px-0.5 py-0.5 text-center" + (h === highlightHole ? " bg-amber-50" : "")}>
+                              {j > 0 ? j : ""}
+                            </td>
+                          );
+                        })}
+                        <td className="px-1 py-0.5 text-center font-medium">{sub > 0 ? sub : ""}</td>
+                        {from === 10 && (
+                          <td className="px-1 py-0.5 text-center font-semibold">{out + inn > 0 ? out + inn : ""}</td>
+                        )}
+                      </tr>
+                    );
+                  })}
+                </>
+              )}
               <tr className="border-t border-slate-100 bg-slate-50">
                 <td className={nameCol + " bg-slate-50 text-slate-500"}>Status</td>
                 <td colSpan={holes.length} className="px-1 py-1 text-center text-slate-600">
                   {seg.status}
                 </td>
                 <td></td>
+                {junkOn && from === 10 && <td></td>}
               </tr>
             </tbody>
           </table>
@@ -902,6 +962,17 @@ export default function Home() {
         <div className="text-xs text-slate-500">Net scores. The winning score on each hole is highlighted; halved holes are not.</div>
         {nine(1, 9, "OUT", result.front)}
         {nine(10, 18, "IN", result.back)}
+        {junkOn && (
+          <div className="text-xs text-slate-500">
+            Junk is the count entered on each hole.{" "}
+            {junkIds
+              .map((pid) => {
+                const t = junkSum(pid, 1, 18);
+                return (players.find((p) => p.id === pid)?.name ?? "") + " " + t + " ($" + (t * junkAmt).toFixed(0) + ")";
+              })
+              .join(" · ")}
+          </div>
+        )}
       </div>
     );
   };
@@ -970,6 +1041,18 @@ export default function Home() {
                 <div className="text-xs text-slate-600 mt-0.5">
                   Front: {result.front.status} · Back: {result.back.status} · Overall: {result.overall.status}
                 </div>
+                {trip.junkAllowed && (
+                  <div className="text-[11px] text-amber-800 mt-0.5 truncate">
+                    Junk:{" "}
+                    {[...sideAIds, ...sideBIds.filter((id) => !sideAIds.includes(id))]
+                      .map((pid) => {
+                        const round = trip.rounds.find((r) => r.playerId === pid);
+                        const t = round?.scores.reduce((sum, hs) => sum + (hs.junk || 0), 0) || 0;
+                        return (players.find((p) => p.id === pid)?.name ?? "") + " " + t;
+                      })
+                      .join(" · ")}
+                  </div>
+                )}
               </button>
               {open && renderScorecard(m, result, nameA, nameB, currentHole)}
             </div>
