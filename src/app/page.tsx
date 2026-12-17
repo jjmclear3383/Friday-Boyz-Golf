@@ -37,6 +37,9 @@ import {
 } from "@/lib/calculations";
 import { Team, NassauMatch } from "@/types";
 
+// localStorage key for the "Who are you?" choice on this device, per trip.
+const ME_STORAGE_KEY = "friday-boyz-golf-me";
+
 // Today as YYYY-MM-DD in the browser's local timezone (not UTC).
 function localToday(): string {
   const d = new Date();
@@ -96,7 +99,9 @@ export default function Home() {
   const [editTeamPlayers, setEditTeamPlayers] = useState<string[]>([]);
 
   // Score-entry group selected on the score entry screen ("all" shows everyone)
-  const [scoreGroupTab, setScoreGroupTab] = useState<string>("all");
+  // "Who are you?" per trip, remembered on this device (tripId -> playerId)
+  const [meByTrip, setMeByTrip] = useState<Record<string, string>>({});
+  const [switchingMe, setSwitchingMe] = useState(false);
 
   // Nassau match builder state (shared by game setup and the Nassau screen)
   const [editingMatchId, setEditingMatchId] = useState<string | null>(null);
@@ -109,6 +114,15 @@ export default function Home() {
 
   useEffect(() => {
     loadTrips().then(setTrips);
+  }, []);
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(ME_STORAGE_KEY);
+      if (raw) setMeByTrip(JSON.parse(raw) || {});
+    } catch {
+      // ignore unreadable storage
+    }
   }, []);
 
   // Default the date fields to today (local time) on the client.
@@ -922,6 +936,37 @@ export default function Home() {
     );
   };
 
+  const setMeForTrip = (tripId: string, playerId: string | null) => {
+    setMeByTrip((prev) => {
+      const next = { ...prev };
+      if (playerId) next[tripId] = playerId;
+      else delete next[tripId];
+      try {
+        localStorage.setItem(ME_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+    setSwitchingMe(false);
+  };
+
+  // Save a typed hole score. Empty clears it; otherwise only whole numbers 1-15.
+  const handleScoreInput = async (playerId: string, hole: number, raw: string) => {
+    if (!currentTripId) return;
+    const val = raw.trim();
+    if (val === "") {
+      await updatePlayerScore(currentTripId, playerId, hole, null);
+      await refreshTrips();
+      return;
+    }
+    if (!/^[0-9]+$/.test(val)) return;
+    const num = parseInt(val, 10);
+    if (num < 1 || num > 15) return;
+    await updatePlayerScore(currentTripId, playerId, hole, num);
+    await refreshTrips();
+  };
+
   const handleJoinByCode = async () => {
     const code = joinInviteCode.trim().toUpperCase();
     if (!code) return alert("Enter an invite code");
@@ -940,23 +985,6 @@ export default function Home() {
     setEditingMatchId(null);
     setCurrentTripId(id);
     setScreen("dashboard");
-  };
-
-  const handleScoreChange = async (playerId: string, hole: number, delta: number) => {
-    if (!currentTripId) return;
-    const trip = await getTrip(currentTripId);
-    if (!trip) return;
-    const round = trip.rounds.find((r: { playerId: string; scores: { hole: number; score: number | null }[] }) => r.playerId === playerId);
-    if (!round) return;
-    const hs = round.scores.find((s: { hole: number; score: number | null }) => s.hole === hole);
-    if (!hs) return;
-
-    let newScore = hs.score === null ? 4 : hs.score + delta;
-    if (newScore < 1) newScore = 1;
-    if (newScore > 15) newScore = 15;
-
-    await updatePlayerScore(currentTripId, playerId, hole, newScore);
-    await refreshTrips();
   };
 
   const Header = ({ title, onBack }: { title: string; onBack?: () => void }) => (
@@ -1908,38 +1936,33 @@ export default function Home() {
     const activeScoreGroups = storedScoreGroups.filter((g) => g.playerIds.length > 0);
     const groupedIds = new Set(activeScoreGroups.flatMap((g) => g.playerIds));
     const ungroupedPlayers = currentTrip.players.filter((pl) => !groupedIds.has(pl.id));
-    const tabIds = [
-      ...activeScoreGroups.map((g) => g.id),
-      ...(ungroupedPlayers.length > 0 ? ["none"] : []),
-      "all",
-    ];
-    const activeTab = tabIds.includes(scoreGroupTab) ? scoreGroupTab : tabIds[0];
+    // The person using this device, if they picked themselves for this trip.
+    const meId = meByTrip[currentTrip.id];
+    const me = meId ? currentTrip.players.find((pl) => pl.id === meId) : undefined;
+    const myGroup = me ? activeScoreGroups.find((g) => g.playerIds.includes(me.id)) : undefined;
+
     let displayGroups = teamGroups;
+    let lockedMessage: string | null = null;
+    let needsWho = false;
     if (scoreGroupsActive) {
-      if (activeTab === "all") {
-        displayGroups = [
-          ...activeScoreGroups.map((g) => ({
-            name: g.name,
-            players: g.playerIds
-              .map((id) => currentTrip.players.find((pl) => pl.id === id))
-              .filter(Boolean) as typeof currentTrip.players,
-          })),
-          ...(ungroupedPlayers.length > 0 ? [{ name: "No group", players: ungroupedPlayers }] : []),
-        ];
-      } else if (activeTab === "none") {
-        displayGroups = [{ name: "", players: ungroupedPlayers }];
+      if (!me) {
+        needsWho = true;
+        displayGroups = [];
+      } else if (!myGroup) {
+        lockedMessage = "You're not assigned to a group yet";
+        displayGroups = [];
       } else {
-        const g = activeScoreGroups.find((x) => x.id === activeTab)!;
         displayGroups = [
           {
-            name: "",
-            players: g.playerIds
+            name: myGroup.name,
+            players: myGroup.playerIds
               .map((id) => currentTrip.players.find((pl) => pl.id === id))
               .filter(Boolean) as typeof currentTrip.players,
           },
         ];
       }
     }
+    const showWhoPicker = scoreGroupsActive && (needsWho || switchingMe);
 
     // Manual presses ("Press when Pissed") are per match, using that match's amounts.
     const togglePress = async (matchId: string) => {
@@ -1977,25 +2000,67 @@ export default function Home() {
         </div>
 
         <div className="flex-1 p-4 space-y-4 overflow-y-auto">
-          {scoreGroupsActive && (
-            <div className="flex gap-2 overflow-x-auto pb-1 -mx-1 px-1">
-              {[...activeScoreGroups.map((g) => ({ id: g.id, label: g.name })), ...(ungroupedPlayers.length > 0 ? [{ id: "none", label: "No group" }] : []), { id: "all", label: "All players" }].map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setScoreGroupTab(tab.id)}
-                  className={
-                    "shrink-0 px-4 py-2 rounded-full text-sm font-medium border " +
-                    (activeTab === tab.id
-                      ? "bg-green-700 border-green-700 text-white"
-                      : "bg-white border-slate-300 text-slate-700")
-                  }
-                >
-                  {tab.label}
-                </button>
-              ))}
+          {scoreGroupsActive && !showWhoPicker && me && (
+            <div className="bg-white rounded-xl border border-slate-200 px-4 py-2 flex items-center justify-between gap-2 text-sm">
+              <span className="text-slate-600">
+                You: <span className="font-semibold text-slate-800">{me.name}</span>
+                {myGroup ? " · " + myGroup.name : ""}
+              </span>
+              <button
+                type="button"
+                onClick={() => setSwitchingMe(true)}
+                className="text-green-700 font-medium text-sm py-1"
+              >
+                Not you? Switch
+              </button>
             </div>
           )}
+
+          {showWhoPicker && (
+            <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
+              <div>
+                <h2 className="font-semibold text-slate-700">Who are you?</h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Pick yourself to see your group&apos;s scores. This is remembered on this phone.
+                </p>
+              </div>
+              <div className="divide-y border border-slate-200 rounded-lg">
+                {currentTrip.players.map((pl) => {
+                  const g = activeScoreGroups.find((x) => x.playerIds.includes(pl.id));
+                  return (
+                    <button
+                      key={pl.id}
+                      type="button"
+                      onClick={() => setMeForTrip(currentTrip.id, pl.id)}
+                      className={
+                        "w-full text-left px-3 py-3 flex items-center justify-between gap-2 " +
+                        (me?.id === pl.id ? "bg-green-50" : "bg-white")
+                      }
+                    >
+                      <span className="font-medium text-slate-800">{pl.name}</span>
+                      <span className="text-xs text-slate-400">{g ? g.name : "No group"}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              {me && switchingMe && (
+                <button
+                  type="button"
+                  onClick={() => setSwitchingMe(false)}
+                  className="w-full border border-slate-300 text-slate-700 font-medium py-2.5 rounded-lg bg-white"
+                >
+                  Cancel
+                </button>
+              )}
+            </div>
+          )}
+
+          {lockedMessage && !showWhoPicker && (
+            <div className="bg-amber-50 border border-amber-200 rounded-lg px-4 py-4 text-center text-sm text-amber-800">
+              {lockedMessage}. Ask whoever set up the groups to add you.
+            </div>
+          )}
+
           {isNassau && currentTrip.nassauPress === "pissed" && (currentTrip.nassauMatches || []).length > 0 && (
             <div className="bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 space-y-1">
               <div className="text-xs font-semibold text-amber-800">
@@ -2093,40 +2158,20 @@ export default function Home() {
                       </div>
                     )}
 
-                    <div className="flex items-center justify-center gap-4">
-                      <button
-                        onClick={() => handleScoreChange(player.id, currentHole, -1)}
-                        className="w-12 h-12 rounded-full bg-slate-100 text-xl font-bold active:bg-slate-200"
-                      >
-                        −
-                      </button>
-
+                    <div className="flex items-center justify-center">
                       <input
-                        type="number"
-                        min={1}
-                        max={15}
+                        type="text"
+                        inputMode="numeric"
+                        pattern="[0-9]*"
+                        autoComplete="off"
+                        maxLength={2}
                         value={score ?? ""}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          if (val === "") {
-                            updatePlayerScore(currentTripId!, player.id, currentHole, null).then(refreshTrips);
-                          } else {
-                            const num = parseInt(val, 10);
-                            if (!isNaN(num) && num >= 1 && num <= 15) {
-                              updatePlayerScore(currentTripId!, player.id, currentHole, num).then(refreshTrips);
-                            }
-                          }
-                        }}
-                        className="w-20 text-center text-3xl font-bold border-2 border-slate-300 rounded-lg py-2 focus:outline-none focus:border-green-600"
+                        onFocus={(e) => e.target.select()}
+                        onChange={(e) => handleScoreInput(player.id, currentHole, e.target.value)}
+                        className="w-24 text-center text-3xl font-bold border-2 border-slate-300 rounded-lg py-2 focus:outline-none focus:border-green-600"
                         placeholder="–"
+                        aria-label={player.name + " score on hole " + currentHole}
                       />
-
-                      <button
-                        onClick={() => handleScoreChange(player.id, currentHole, 1)}
-                        className="w-12 h-12 rounded-full bg-slate-100 text-xl font-bold active:bg-slate-200"
-                      >
-                        +
-                      </button>
                     </div>
 
                     {isNassau && currentTrip.junkAllowed && (
