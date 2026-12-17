@@ -99,6 +99,8 @@ export default function Home() {
   const [editTeamName, setEditTeamName] = useState("");
   const [editTeamPlayers, setEditTeamPlayers] = useState<string[]>([]);
   const [openScorecards, setOpenScorecards] = useState<Record<string, boolean>>({});
+  // Score entry screen: Nassau scorecards start collapsed so score inputs stay near the top.
+  const [entryScorecardsOpen, setEntryScorecardsOpen] = useState<Record<string, boolean>>({});
 
   // Score-entry group selected on the score entry screen ("all" shows everyone)
   // "Who are you?" per trip, remembered on this device (tripId -> playerId)
@@ -768,7 +770,8 @@ export default function Home() {
     m: NassauMatch,
     result: NassauMatchResult,
     nameA: string,
-    nameB: string
+    nameB: string,
+    highlightHole?: number
   ) => {
     if (!currentTrip) return null;
     const trip = currentTrip;
@@ -812,14 +815,14 @@ export default function Home() {
               <tr className="bg-slate-50 text-slate-500">
                 <th className={nameCol + " bg-slate-50"}>Hole</th>
                 {holes.map((h) => (
-                  <th key={h} className="px-1 py-1 font-medium text-center min-w-[1.75rem]">{h}</th>
+                  <th key={h} className={"px-1 py-1 font-medium text-center min-w-[1.75rem]" + (h === highlightHole ? " bg-amber-100 text-amber-900 rounded" : "")}>{h}</th>
                 ))}
                 <th className="px-1 py-1 font-semibold text-center min-w-[2rem]">{totalLabel}</th>
               </tr>
               <tr className="text-slate-400">
                 <td className={nameCol}>Par</td>
                 {holes.map((h) => (
-                  <td key={h} className="px-1 py-0.5 text-center">
+                  <td key={h} className={"px-1 py-0.5 text-center" + (h === highlightHole ? " bg-amber-50" : "")}>
                     {course.holes.find((x) => x.number === h)?.par ?? ""}
                   </td>
                 ))}
@@ -834,7 +837,7 @@ export default function Home() {
                 {holes.map((h) => {
                   const r = result.holes[h - 1];
                   return (
-                    <td key={h} className="px-0.5 py-1 text-center">
+                    <td key={h} className={"px-0.5 py-1 text-center" + (h === highlightHole ? " bg-amber-50" : "")}>
                       <span className={"inline-block min-w-[1.5rem] px-0.5 py-0.5 " + (r?.winner === "A" ? winClass : "")}>
                         {cell(r?.teamANet)}
                       </span>
@@ -850,7 +853,7 @@ export default function Home() {
                       {players.find((p) => p.id === pid)?.name ?? ""}
                     </td>
                     {holes.map((h) => (
-                      <td key={h} className="px-0.5 py-0.5 text-center">{cell(playerNet(pid, h))}</td>
+                      <td key={h} className={"px-0.5 py-0.5 text-center" + (h === highlightHole ? " bg-amber-50" : "")}>{cell(playerNet(pid, h))}</td>
                     ))}
                     <td></td>
                   </tr>
@@ -860,7 +863,7 @@ export default function Home() {
                 {holes.map((h) => {
                   const r = result.holes[h - 1];
                   return (
-                    <td key={h} className="px-0.5 py-1 text-center">
+                    <td key={h} className={"px-0.5 py-1 text-center" + (h === highlightHole ? " bg-amber-50" : "")}>
                       <span className={"inline-block min-w-[1.5rem] px-0.5 py-0.5 " + (r?.winner === "B" ? winClass : "")}>
                         {cell(r?.teamBNet)}
                       </span>
@@ -876,7 +879,7 @@ export default function Home() {
                       {players.find((p) => p.id === pid)?.name ?? ""}
                     </td>
                     {holes.map((h) => (
-                      <td key={h} className="px-0.5 py-0.5 text-center">{cell(playerNet(pid, h))}</td>
+                      <td key={h} className={"px-0.5 py-0.5 text-center" + (h === highlightHole ? " bg-amber-50" : "")}>{cell(playerNet(pid, h))}</td>
                     ))}
                     <td></td>
                   </tr>
@@ -899,6 +902,79 @@ export default function Home() {
         <div className="text-xs text-slate-500">Net scores. The winning score on each hole is highlighted; halved holes are not.</div>
         {nine(1, 9, "OUT", result.front)}
         {nine(10, 18, "IN", result.back)}
+      </div>
+    );
+  };
+
+  // Compact Nassau scorecards for the score entry screen, shown above the
+  // Press section. Each match shows its current status even when collapsed,
+  // and expands to the same scorecard used on the Nassau tab.
+  const renderEntryScorecards = (groupPlayerIds: string[] | null) => {
+    if (!currentTrip) return null;
+    const trip = currentTrip;
+    if (!(trip.selectedGames || []).includes("nassau")) return null;
+    const all = trip.nassauMatches || [];
+    if (all.length === 0) return null;
+    const players = trip.players;
+    const matches =
+      groupPlayerIds && groupPlayerIds.length > 0
+        ? all.filter((m) =>
+            [...(m.sideA?.playerIds || []), ...(m.sideB?.playerIds || [])].some((id) =>
+              groupPlayerIds.includes(id)
+            )
+          )
+        : all;
+    if (matches.length === 0) return null;
+    const course = getCourseById(trip.courseId) || FOREST_CREEK_NORTH;
+
+    return (
+      <div className="bg-white rounded-xl border border-slate-200 divide-y divide-slate-100">
+        <div className="px-3 py-1.5 text-xs font-semibold text-slate-500 uppercase tracking-wide">
+          Nassau
+        </div>
+        {matches.map((m) => {
+          const sideAIds = m.sideA?.playerIds || [];
+          const sideBIds = m.sideB?.playerIds || [];
+          const nameA = nassauSideName(m.sideA, players);
+          const nameB = nassauSideName(m.sideB, players);
+          const result = calculateNassauMatch(
+            { id: "A", name: nameA, playerIds: sideAIds },
+            { id: "B", name: nameB, playerIds: sideBIds },
+            players,
+            trip.rounds,
+            course,
+            m.frontAmount,
+            m.backAmount,
+            m.overallAmount,
+            trip.nassauPress || "none",
+            m.presses || [],
+            { format: m.format, handicapMode: m.handicapMode }
+          );
+          const open = !!entryScorecardsOpen[m.id];
+          return (
+            <div key={m.id} className="px-3 py-2">
+              <button
+                type="button"
+                onClick={() => setEntryScorecardsOpen((prev) => ({ ...prev, [m.id]: !prev[m.id] }))}
+                aria-expanded={open}
+                className="w-full text-left"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-semibold text-slate-800 truncate">
+                    {nameA} vs {nameB}
+                  </span>
+                  <span className="text-xs text-green-700 font-medium shrink-0">
+                    {open ? "Hide Scorecard" : "Show Scorecard"}
+                  </span>
+                </div>
+                <div className="text-xs text-slate-600 mt-0.5">
+                  Front: {result.front.status} · Back: {result.back.status} · Overall: {result.overall.status}
+                </div>
+              </button>
+              {open && renderScorecard(m, result, nameA, nameB, currentHole)}
+            </div>
+          );
+        })}
       </div>
     );
   };
@@ -2216,6 +2292,8 @@ export default function Home() {
               {lockedMessage}. Ask whoever set up the groups to add you.
             </div>
           )}
+
+          {renderEntryScorecards(scoreGroupsActive && myGroup ? myGroup.playerIds : null)}
 
           {isNassau && currentTrip.nassauPress === "pissed" && (currentTrip.nassauMatches || []).length > 0 && (
             <div className="bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 space-y-1">
