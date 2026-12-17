@@ -1062,6 +1062,105 @@ export default function Home() {
     );
   };
 
+  // Press tracker for the score entry screen. Press results come from
+  // calculateNassauMatch (result.presses), the same list the Nassau tab and
+  // Results show, so the numbers always agree. The stored press does not record
+  // which side pressed, so the tracker names the match, the nine and the hole.
+  const renderPressTracker = (groupPlayerIds: string[] | null) => {
+    if (!currentTrip) return null;
+    const trip = currentTrip;
+    if (!(trip.selectedGames || []).includes("nassau")) return null;
+    const mode = trip.nassauPress || "none";
+    if (mode === "none") return null;
+    const all = trip.nassauMatches || [];
+    if (all.length === 0) return null;
+    const players = trip.players;
+    const matches =
+      groupPlayerIds && groupPlayerIds.length > 0
+        ? all.filter((m) =>
+            [...(m.sideA?.playerIds || []), ...(m.sideB?.playerIds || [])].some((id) =>
+              groupPlayerIds.includes(id)
+            )
+          )
+        : all;
+    if (matches.length === 0) return null;
+    const course = getCourseById(trip.courseId) || FOREST_CREEK_NORTH;
+
+    const rows = matches.map((m) => {
+      const sideAIds = m.sideA?.playerIds || [];
+      const sideBIds = m.sideB?.playerIds || [];
+      const nameA = nassauSideName(m.sideA, players);
+      const nameB = nassauSideName(m.sideB, players);
+      const result = calculateNassauMatch(
+        { id: "A", name: nameA, playerIds: sideAIds },
+        { id: "B", name: nameB, playerIds: sideBIds },
+        players,
+        trip.rounds,
+        course,
+        m.frontAmount,
+        m.backAmount,
+        m.overallAmount,
+        mode,
+        m.presses || [],
+        { format: m.format, handicapMode: m.handicapMode }
+      );
+      const presses = [...result.presses].sort(
+        (x, y) => x.startHole - y.startHole || (x.side === y.side ? 0 : x.side === "front" ? -1 : 1)
+      );
+      return { m, nameA, nameB, result, presses };
+    });
+    const total = rows.reduce((n, r) => n + r.presses.length, 0);
+
+    return (
+      <div className="bg-white rounded-xl border border-slate-200 divide-y divide-slate-100">
+        <div className="px-3 py-1.5 flex items-center justify-between gap-2">
+          <span className="text-xs font-semibold text-slate-500 uppercase tracking-wide">Presses</span>
+          <span className="text-[11px] text-slate-400">
+            {mode === "two_down" ? "2 down auto press" : "Press when Pissed"}
+          </span>
+        </div>
+        {total === 0 && <div className="px-3 py-2 text-xs text-slate-500">No presses yet.</div>}
+        {total > 0 &&
+          rows
+            .filter((r) => r.presses.length > 0)
+            .map(({ m, result, presses }) => (
+              <div key={m.id} className="px-3 py-2 space-y-1">
+                <div className="text-sm font-semibold text-slate-800 truncate">
+                  {result.teamAName} vs {result.teamBName}
+                </div>
+                {presses.map((pr, i) => {
+                  const end = pr.side === "front" ? 9 : 18;
+                  let played = 0;
+                  let thru = pr.startHole - 1;
+                  for (let h = pr.startHole; h <= end; h++) {
+                    if (result.holes[h - 1]?.winner) {
+                      played++;
+                      thru = h;
+                    }
+                  }
+                  const holesInPress = end - pr.startHole + 1;
+                  const finished = played === holesInPress;
+                  const progress = played === 0 ? "not started" : "thru " + thru;
+                  return (
+                    <div key={i} className="flex items-start justify-between gap-2 text-xs">
+                      <span className="text-slate-600 min-w-0">
+                        Press {i + 1} (from {pr.startHole}) · {pr.side === "front" ? "Front" : "Back"} · {"$" + pr.amount}
+                      </span>
+                      <span className="text-right shrink-0">
+                        <span className="font-medium text-slate-800">{pr.status}</span>
+                        <span className="text-slate-500">
+                          {" "}· {progress} · {finished ? "Finished" : "In play"}
+                        </span>
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            ))}
+      </div>
+    );
+  };
+
   // ---------- Groups (foursomes) for score entry ----------
   const tripScoreGroups = (trip: Trip | null): ScoreGroup[] =>
     trip ? normalizeScoreGroups(trip.scoreGroups, trip.players.map((p) => p.id)) : [];
@@ -2376,6 +2475,14 @@ export default function Home() {
             </div>
           )}
 
+          <button
+            type="button"
+            onClick={() => setScreen("results")}
+            className="w-full bg-white border border-green-200 text-green-700 font-semibold py-2.5 rounded-xl text-sm"
+          >
+            View Results →
+          </button>
+
           {renderEntryScorecards(scoreGroupsActive && myGroup ? myGroup.playerIds : null)}
 
           {isNassau && currentTrip.nassauPress === "pissed" && (currentTrip.nassauMatches || []).length > 0 && (
@@ -2401,6 +2508,8 @@ export default function Home() {
               })}
             </div>
           )}
+          {renderPressTracker(scoreGroupsActive && myGroup ? myGroup.playerIds : null)}
+
           {currentTrip.players.length === 0 && (
             <p className="text-center text-slate-500 py-8">
               Add players first from the dashboard.
