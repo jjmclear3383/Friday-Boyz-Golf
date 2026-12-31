@@ -1,6 +1,9 @@
 "use client";
 
 import { useState } from "react";
+import type { Trip } from "@/types";
+import { formatHandicap, parseHandicap } from "@/lib/handicaps";
+import { normalizePlayerName } from "@/lib/registration";
 import { PotInputs, moneyFieldsForGames } from "./pot-inputs";
 import { draftFromSource, type PotDraft } from "@/lib/pots";
 import { COURSES, getCourseById, getDefaultTeeId, FOREST_CREEK_NORTH } from "@/lib/course-data";
@@ -11,6 +14,7 @@ import {
   type RecurringGame,
   type RecurringSettings,
   type RegisteredPlayer,
+  type WeeklyGuest,
 } from "@/lib/directory";
 
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -32,12 +36,24 @@ const defaultSettings = (): RecurringSettings => ({
 export default function WeeklyGames({
   games,
   directory,
+  trips,
+  today,
   onChanged,
+  onManageWeek,
 }: {
   games: RecurringGame[];
   directory: RegisteredPlayer[];
+  trips: Trip[];
+  today: string;
   onChanged: () => Promise<void>;
+  onManageWeek: (tripId: string) => void;
 }) {
+  const [guestName, setGuestName] = useState("");
+  const [guestHandicap, setGuestHandicap] = useState("");
+  const [guestTransport, setGuestTransport] = useState<"walking" | "riding">("riding");
+  const [playerSearch, setPlayerSearch] = useState("");
+  const [shareNotice, setShareNotice] = useState<{ id: string; text: string } | null>(null);
+  const [saving, setSaving] = useState(false);
   const [editing, setEditing] = useState<RecurringGame | "new" | null>(null);
   const [name, setName] = useState("");
   const [courseId, setCourseId] = useState("forest-creek-north");
@@ -46,6 +62,7 @@ export default function WeeklyGames({
   const [time, setTime] = useState("");
   const [playerIds, setPlayerIds] = useState<string[]>([]);
   const [settings, setSettings] = useState<RecurringSettings>(defaultSettings());
+  const guests = settings.guests || [];
   const [error, setError] = useState("");
   const [potOverrides, setPotOverrides] = useState<Partial<PotDraft>>({});
   const bothMoneyGames = settings.selectedGames.includes("stableford") && settings.selectedGames.includes("skins");
@@ -68,6 +85,7 @@ export default function WeeklyGames({
     setDay(5);
     setTime("");
     setPlayerIds([]);
+    clearGuestDraft();
     setSettings(defaultSettings());
     setPotOverrides({});
     setError("");
@@ -81,16 +99,93 @@ export default function WeeklyGames({
     setDay(g.dayOfWeek);
     setTime(g.teeTime);
     setPlayerIds(g.playerIds);
+    clearGuestDraft();
     setSettings(g.settings);
     setPotOverrides(draftFromSource(g.settings));
     setError("");
   };
 
+  function clearGuestDraft() {
+    setGuestName("");
+    setGuestHandicap("");
+    setGuestTransport("riding");
+    setPlayerSearch("");
+  }
+
+  const readGuestDraft = (): WeeklyGuest | null => {
+    const clean = guestName.trim().replace(/\s+/g, " ");
+    if (!clean) {
+      setError("Enter the guest's name.");
+      return null;
+    }
+    const handicap = parseHandicap(guestHandicap);
+    if (!Number.isFinite(handicap)) {
+      setError("Enter the guest's Handicap Index, for example 12.4 or +2.");
+      return null;
+    }
+    const selectedRegistered = directory.filter((p) => playerIds.includes(p.id)).map((p) => p.fullName);
+    if ([...selectedRegistered, ...guests.map((g) => g.name)].some((n) => normalizePlayerName(n) === normalizePlayerName(clean))) {
+      setError(clean + " is already on the regular players list.");
+      return null;
+    }
+    return { name: clean, handicapIndex: handicap, transport: guestTransport };
+  };
+
+  const addGuest = () => {
+    const guest = readGuestDraft();
+    if (!guest) return;
+    setSettings((prev) => ({ ...prev, guests: [...(prev.guests || []), guest] }));
+    setGuestName("");
+    setGuestHandicap("");
+    setGuestTransport("riding");
+    setError("");
+  };
+
+  const shareCode = async (g: RecurringGame, trip: Trip) => {
+    const code = trip.inviteCode;
+    if (!code) return;
+    const link = window.location.origin + "/?code=" + encodeURIComponent(code);
+    const text = "Join " + g.name + " on " + trip.startDate + (g.teeTime ? " at " + g.teeTime : "")
+      + ". Sign-up code: " + code + ". This code is only for this week's game.";
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: g.name, text, url: link });
+        return;
+      }
+      await navigator.clipboard.writeText(text + " " + link);
+      setShareNotice({ id: g.id, text: "Invitation copied." });
+    } catch (e) {
+      if (e instanceof Error && e.name === "AbortError") return;
+      setShareNotice({ id: g.id, text: "Could not share. Copy the code " + code + " manually." });
+    }
+  };
+
+  const copyCode = async (g: RecurringGame, trip: Trip) => {
+    if (!trip.inviteCode) return;
+    try {
+      await navigator.clipboard.writeText(trip.inviteCode);
+      setShareNotice({ id: g.id, text: "Code copied." });
+    } catch {
+      setShareNotice({ id: g.id, text: "Could not copy. Copy the code " + trip.inviteCode + " manually." });
+    }
+  };
+
   const save = async () => {
+    if (saving) return;
     if (!name.trim()) return setError("Enter a name for the weekly game.");
     if (settings.selectedGames.length === 0) return setError("Select at least one game.");
     const money = moneyFieldsForGames(potDraft, settings.selectedGames);
     if (!money.fields) return setError(money.error || "Enter valid buy-in amounts.");
+    let savedGuests = [...guests];
+    // Include a guest that was typed in but not yet added to the list.
+    if (guestName.trim() || guestHandicap.trim()) {
+      const guest = readGuestDraft();
+      if (!guest) return;
+      savedGuests.push(guest);
+    }
+    savedGuests = savedGuests.filter((g) => !directory.some((p) =>
+      playerIds.includes(p.id) && normalizePlayerName(p.fullName) === normalizePlayerName(g.name)));
+    setSaving(true);
     const saved = await saveRecurringGame({
       id: editing && editing !== "new" ? editing.id : undefined,
       name: name.trim(),
@@ -99,12 +194,19 @@ export default function WeeklyGames({
       dayOfWeek: day,
       teeTime: time,
       playerIds,
-      settings: { ...settings, stablefordBuyIn: undefined, skinsBuyIn: undefined, ...money.fields },
+      settings: { ...settings, guests: savedGuests, stablefordBuyIn: undefined, skinsBuyIn: undefined, ...money.fields },
       active: editing && editing !== "new" ? editing.active : true,
     });
-    if (!saved) return setError("Could not save the weekly game.");
-    setEditing(null);
-    await onChanged();
+    if (!saved) {
+      setSaving(false);
+      return setError("Could not save the weekly game.");
+    }
+    try {
+      await onChanged();
+      setEditing(null);
+    } finally {
+      setSaving(false);
+    }
   };
 
   const course = getCourseById(courseId) || FOREST_CREEK_NORTH;
@@ -126,6 +228,9 @@ export default function WeeklyGames({
 
       {editing === null && games.map((g) => {
         const c = getCourseById(g.courseId);
+        const nextDate = nextOccurrenceDate(g.dayOfWeek, today ? new Date(today + "T12:00:00") : new Date());
+        const week = trips.find((t) => t.recurringOccurrence?.recurringGameId === g.id
+          && t.recurringOccurrence.occurrenceDate === nextDate);
         return (
           <div key={g.id} className="border border-slate-200 rounded-lg px-3 py-2">
             <div className="flex items-start justify-between gap-2">
@@ -150,6 +255,24 @@ export default function WeeklyGames({
                 </button>
               </div>
             </div>
+            {week?.inviteCode ? (
+              <div className="mt-2 bg-green-50 border border-green-200 rounded-lg p-3 space-y-2">
+                <div className="text-xs text-green-800">Sign-up code for {week.startDate}</div>
+                <div className="font-mono text-2xl font-bold tracking-widest text-green-900" data-testid="weekly-signup-code">{week.inviteCode}</div>
+                <p className="text-xs text-green-800">This code is only for this week. A new code is created for next week.</p>
+                <div className="grid grid-cols-2 gap-2">
+                  <button type="button" onClick={() => shareCode(g, week)} className="bg-green-700 text-white rounded-lg py-2 text-sm font-semibold">Share invite</button>
+                  <button type="button" onClick={() => copyCode(g, week)} className="bg-white border border-green-700 text-green-700 rounded-lg py-2 text-sm font-semibold">Copy code</button>
+                </div>
+                {shareNotice?.id === g.id && <p role="status" className="text-xs text-green-800">{shareNotice.text}</p>}
+                <div className="flex items-center justify-between gap-2 pt-1">
+                  <span className="text-xs text-slate-600">{week.players.length} {week.players.length === 1 ? "player" : "players"} this week</span>
+                  <button type="button" onClick={() => onManageWeek(week.id)} className="text-sm text-green-700 font-medium underline">Edit this week&apos;s players</button>
+                </div>
+              </div>
+            ) : g.active ? (
+              <p className="text-xs text-slate-500 mt-2">No game is available for {nextDate}.</p>
+            ) : null}
           </div>
         );
       })}
@@ -191,11 +314,28 @@ export default function WeeklyGames({
               <input type="time" value={time} onChange={(e) => setTime(e.target.value)} className="w-full border border-slate-300 rounded-lg px-3 py-2 text-base" />
             </div>
           </div>
-          <div>
-            <div className="text-sm font-medium text-slate-700 mb-1">Players</div>
+          <div className="space-y-2">
+            <div className="text-sm font-medium text-slate-700">Regular players (optional)</div>
+            <p className="text-xs text-slate-500">
+              Regulars are added to each new week. You can leave this empty and let players sign up with each week&apos;s code.
+              {" "}Changes here apply only to future weeks.
+            </p>
+            {directory.length > 5 && (
+              <input
+                type="search"
+                aria-label="Search weekly game players"
+                placeholder="Search name or GHIN"
+                value={playerSearch}
+                onChange={(e) => setPlayerSearch(e.target.value)}
+                className="w-full border border-slate-300 rounded-lg px-3 py-2 text-base"
+              />
+            )}
             <div className="border border-slate-200 rounded-lg divide-y max-h-48 overflow-y-auto">
-              {directory.length === 0 && <p className="text-sm text-slate-500 px-3 py-2">No registered players yet.</p>}
-              {directory.map((p) => (
+              {directory.length === 0 && <p className="text-sm text-slate-500 px-3 py-2">No registered players yet. You can add a guest below.</p>}
+              {directory.filter((p) => {
+                const q = playerSearch.trim().toLowerCase();
+                return !q || p.fullName.toLowerCase().includes(q) || p.ghin.includes(q);
+              }).map((p) => (
                 <label key={p.id} className="flex items-center gap-2 px-3 py-2 text-sm">
                   <input
                     type="checkbox"
@@ -207,6 +347,41 @@ export default function WeeklyGames({
                   <span className="text-xs text-slate-400">GHIN {p.ghin}</span>
                 </label>
               ))}
+            </div>
+            {guests.length > 0 && (
+              <div className="border border-slate-200 rounded-lg divide-y">
+                {guests.map((g, i) => (
+                  <div key={i} className="flex items-center justify-between gap-2 px-3 py-2 text-sm">
+                    <span className="break-words min-w-0">{g.name} · Guest · Index {formatHandicap(g.handicapIndex)}</span>
+                    <button
+                      type="button"
+                      aria-label={"Remove guest " + g.name}
+                      onClick={() => setSettings((prev) => ({ ...prev, guests: (prev.guests || []).filter((_, idx) => idx !== i) }))}
+                      className="text-red-600 shrink-0"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+            <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-2">
+              <div className="text-sm font-medium text-slate-700">Add a guest by hand</div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label htmlFor="weekly-guest-name" className="block text-xs text-slate-500 mb-1">Guest name</label>
+                  <input id="weekly-guest-name" value={guestName} onChange={(e) => setGuestName(e.target.value)} className="w-full min-w-0 border border-slate-300 rounded-lg px-2 py-2 text-base bg-white" />
+                </div>
+                <div>
+                  <label htmlFor="weekly-guest-handicap" className="block text-xs text-slate-500 mb-1">Guest Handicap Index</label>
+                  <input id="weekly-guest-handicap" value={guestHandicap} onChange={(e) => setGuestHandicap(e.target.value)} placeholder="12.4 or +2" className="w-full min-w-0 border border-slate-300 rounded-lg px-2 py-2 text-base bg-white" />
+                </div>
+              </div>
+              <select aria-label="Guest walking or riding" value={guestTransport} onChange={(e) => setGuestTransport(e.target.value === "walking" ? "walking" : "riding")} className="w-full border border-slate-300 rounded-lg px-2 py-2 text-sm bg-white">
+                <option value="riding">Riding</option>
+                <option value="walking">Walking</option>
+              </select>
+              <button type="button" onClick={addGuest} className="w-full border border-green-700 text-green-700 bg-white rounded-lg py-2 text-sm font-medium">+ Add guest</button>
             </div>
           </div>
           <div>
@@ -230,12 +405,12 @@ export default function WeeklyGames({
             selectedGames={settings.selectedGames}
             value={potDraft}
             onChange={changePotDraft}
-            playerCount={playerIds.length}
+            playerCount={playerIds.length + guests.length}
           />
           {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
           <div className="grid grid-cols-2 gap-2">
             <button type="button" onClick={() => setEditing(null)} className="border border-slate-300 rounded-lg py-2 text-sm">Cancel</button>
-            <button type="button" onClick={save} className="bg-green-700 text-white rounded-lg py-2 text-sm font-semibold">Save weekly game</button>
+            <button type="button" onClick={save} disabled={saving} className="bg-green-700 disabled:opacity-50 text-white rounded-lg py-2 text-sm font-semibold">Save weekly game</button>
           </div>
         </div>
       )}

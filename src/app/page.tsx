@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import RegistrationForm from "./registration-form";
+import { joinGameWithCode } from "@/lib/join-code";
 import BuddyPicker from "./buddy-picker";
 import WeeklyGames from "./weekly-games";
 import { PotInputs, GamePotSettings, moneyFieldsForGames } from "./pot-inputs";
@@ -126,6 +127,7 @@ export default function Home() {
   const [joinTee, setJoinTee] = useState("long");
   const [joinTransport, setJoinTransport] = useState<"walking" | "riding">("riding");
   const [joinInviteCode, setJoinInviteCode] = useState("");
+  const [joinMessage, setJoinMessage] = useState("");
 
   // Edit player state
   const [editingPlayerId, setEditingPlayerId] = useState<string | null>(null);
@@ -174,6 +176,7 @@ export default function Home() {
   const [directory, setDirectory] = useState<RegisteredPlayer[]>([]);
   const [weeklyGames, setWeeklyGames] = useState<RecurringGame[]>([]);
   const [pendingBuddy, setPendingBuddy] = useState<RegisteredPlayer | null>(null);
+  const [initialLoadDone, setInitialLoadDone] = useState(false);
 
   const refreshDirectory = async () => {
     setDirectory(await listRegisteredPlayers());
@@ -189,7 +192,10 @@ export default function Home() {
       setDeviceProfile(loadSavedProfile());
       await refreshDirectory();
       const list = await loadTrips();
-      if (!cancelled) setTrips(list);
+      if (!cancelled) {
+        setTrips(list);
+        setInitialLoadDone(true);
+      }
     })();
     return () => {
       cancelled = true;
@@ -226,6 +232,37 @@ export default function Home() {
     const timer = window.setInterval(update, 60_000);
     return () => window.clearInterval(timer);
   }, [screen]);
+
+  useEffect(() => {
+    let previousDay = localToday();
+    let busy = false;
+    const check = async (refreshVisible: boolean) => {
+      if (busy) return;
+      const day = localToday();
+      if (day === previousDay && !refreshVisible) return;
+      busy = true;
+      try {
+        await ensureRecurringGames();
+        previousDay = day;
+        setHomeToday(day);
+        await refreshDirectory();
+        setTrips(await loadTrips());
+      } catch (e) {
+        console.error("weekly rollover", e);
+      } finally {
+        busy = false;
+      }
+    };
+    const timer = window.setInterval(() => void check(false), 30_000);
+    const visible = () => {
+      if (document.visibilityState === "visible") void check(true);
+    };
+    document.addEventListener("visibilitychange", visible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", visible);
+    };
+  }, []);
 
   const [currentTrip, setCurrentTrip] = useState<Trip | null>(null);
 
@@ -1543,16 +1580,57 @@ export default function Home() {
   const handleJoinByCode = async () => {
     const code = joinInviteCode.trim().toUpperCase();
     if (!code) return alert("Enter an invite code");
-    const trip = await getTripByInviteCode(code);
-    if (!trip) {
-      alert("No game found with that code. Check with the organizer.");
-      return;
-    }
-    setCurrentTripId(trip.id);
-    setJoinInviteCode("");
-    setScreen("join-trip");
-    void syncDeviceProfile(trip.id);
+    await joinWithCode(code);
   };
+
+  const joinWithCode = async (code: string) => {
+    try {
+      const result = await joinGameWithCode(code);
+      if (!result) {
+        alert("No game found with that code. Check with the organizer.");
+        return;
+      }
+      const trip = result.trip;
+      setPendingBuddy(null);
+      setJoinName("");
+      setJoinIndex("");
+      setJoinTee(trip.selectedTeeId);
+      setCurrentTripId(trip.id);
+      setJoinInviteCode("");
+      const saved = loadSavedProfile();
+      if (result.needsProfileJoin && saved) {
+        setJoinName(saved.fullName);
+        if (result.transport) setJoinTransport(result.transport);
+      }
+      if (result.playerId) {
+        setCurrentPlayerId(result.playerId);
+        selectIdentity(trip.id, result.playerId);
+      }
+      setJoinMessage(result.playerId
+        ? "You are signed up for this game."
+        : result.needsProfileJoin
+          ? "Enter your Handicap Index and tap Add Player to sign up for this game."
+          : "");
+      setScreen("join-trip");
+      await refreshTrips();
+      const updated = await getTrip(trip.id);
+      if (updated) setCurrentTrip(updated);
+    } catch {
+      alert("Could not join this game. Please try again.");
+    }
+  };
+
+  useEffect(() => {
+    if (!initialLoadDone) return;
+    const url = new URL(window.location.href);
+    const code = url.searchParams.get("code");
+    if (!code || !code.trim()) return;
+    url.searchParams.delete("code");
+    window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
+    void joinWithCode(code.trim().toUpperCase());
+    // Run once after the initial load.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialLoadDone]);
 
   const openTrip = (id: string) => {
     setEditingPlayerId(null);
@@ -1848,6 +1926,14 @@ export default function Home() {
           <WeeklyGames
             games={weeklyGames}
             directory={directory}
+            trips={trips}
+            today={homeToday}
+            onManageWeek={(id) => {
+              setEditingPlayerId(null);
+              setCurrentTripId(id);
+              setJoinMessage("");
+              setScreen("join-trip");
+            }}
             onChanged={async () => {
               await ensureRecurringGames();
               await refreshDirectory();
@@ -2244,6 +2330,15 @@ export default function Home() {
                 : ""}
             </div>
           </div>
+
+          {currentTrip.recurringOccurrence && (
+            <div className="bg-green-50 border border-green-200 rounded-lg p-3 text-sm text-green-800 space-y-1">
+              <div className="font-semibold">Players for {currentTrip.startDate} only</div>
+              <div>Sign-up code: <span className="font-mono font-bold">{currentTrip.inviteCode}</span></div>
+              <div className="text-xs">Adding or removing players here does not change other weeks or the weekly regulars.</div>
+              {joinMessage && <div className="font-medium" role="status">{joinMessage}</div>}
+            </div>
+          )}
 
           {/* Player list */}
           {currentTrip.players.length > 0 && (

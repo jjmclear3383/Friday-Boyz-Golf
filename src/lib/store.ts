@@ -117,6 +117,7 @@ function mapTripRow(row: any, players: Player[] = [], rounds: PlayerRound[] = []
     junkAllowed: row.junk_allowed || false,
     junkAmount: Number(row.junk_amount) || 0,
     inviteCode: row.invite_code,
+    ...(readOccurrence(row.teams) ? { recurringOccurrence: readOccurrence(row.teams) } : {}),
     players: players.map((p) => {
       const reg = readRegistrations(row.teams)[p.id];
       return reg ? { ...p, ghin: reg.ghin, registered: true } : p;
@@ -311,7 +312,26 @@ export async function createTrip(data: {
   junkAllowed?: boolean;
   junkAmount?: number;
 }): Promise<Trip> {
-  const inviteCode = generateInviteCode();
+  // Check existing games before assigning a code to this game.
+  let usedCodes = new Set<string>();
+  if (!isSupabaseConfigured) {
+    usedCodes = new Set(loadTripsLocal().map((t) => (t.inviteCode || "").toUpperCase()));
+  } else {
+    const { data: existingCodes, error: codesError } = await supabase.from("trips").select("invite_code");
+    if (codesError) throw new Error("Could not create an invite code. Please try again.");
+    usedCodes = new Set((existingCodes || []).map((t: { invite_code: string }) => (t.invite_code || "").toUpperCase()));
+  }
+  const freshCode = () => {
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const code = generateInviteCode();
+      if (code.length === 6 && !usedCodes.has(code)) {
+        usedCodes.add(code);
+        return code;
+      }
+    }
+    throw new Error("Could not create an invite code. Please try again.");
+  };
+  const inviteCode = freshCode();
   const courseId = data.courseId || FOREST_CREEK_NORTH.id;
   const selectedGames = (data.selectedGames && data.selectedGames.length > 0
     ? data.selectedGames
@@ -350,9 +370,7 @@ export async function createTrip(data: {
     return trip;
   }
 
-  const { data: row, error } = await supabase
-    .from("trips")
-    .insert({
+  const insertData = {
       name: data.name,
       start_date: data.startDate || null,
       end_date: data.endDate || null,
@@ -371,9 +389,14 @@ export async function createTrip(data: {
       junk_amount: data.junkAmount || 0,
       invite_code: inviteCode,
       ...(pots ? { teams: joinTeamsAndGroups([], [], {}, null, pots) } : {}),
-    })
-    .select()
-    .single();
+    };
+  let { data: row, error } = await supabase.from("trips").insert(insertData).select().single();
+  for (let attempt = 0; attempt < 5 && error?.code === "23505" && (error.message || "").includes("invite_code"); attempt++) {
+    insertData.invite_code = freshCode();
+    const retry = await supabase.from("trips").insert(insertData).select().single();
+    row = retry.data;
+    error = retry.error;
+  }
 
   if (error || !row) {
     console.error("createTrip", error);
