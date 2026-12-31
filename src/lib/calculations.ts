@@ -1,3 +1,5 @@
+import { allocateStrokes, lowestHandicap, netScore, playingHandicap } from "@/lib/handicaps";
+export { formatHandicap, parseHandicap } from "@/lib/handicaps";
 import { Course, Hole, NassauMatch, NassauSide, Player, PlayerRound, Team, Tee, ScoreGroup } from "@/types";
 
 /**
@@ -32,8 +34,8 @@ export function stablefordPoints(
   par: number,
   strokesReceived: number // how many strokes the player gets on this hole
 ): number {
-  const netScore = grossScore - strokesReceived;
-  const diff = par - netScore; // positive = under net par
+  const net = netScore(grossScore, strokesReceived);
+  const diff = par - net; // positive = under net par
 
   if (diff >= 3) return 5; // double eagle or better
   if (diff === 2) return 4; // eagle
@@ -57,33 +59,8 @@ export function pointsRelativeToPar(
   return totalPoints - target;
 }
 
-/**
- * Determine strokes a player receives on a specific hole
- * based on Course Handicap and Stroke Index
- */
-export function strokesOnHole(
-  courseHandicap: number,
-  strokeIndex: number
-): number {
-  if (courseHandicap <= 0) return 0;
-
-  // Full strokes: player gets 1 stroke on holes with SI <= CH
-  let strokes = courseHandicap >= strokeIndex ? 1 : 0;
-
-  // Extra strokes for high handicaps (CH > 18)
-  if (courseHandicap > 18) {
-    const extra = courseHandicap - 18;
-    if (strokeIndex <= extra) strokes += 1;
-  }
-
-  // For very high (rare)
-  if (courseHandicap > 36) {
-    const extra2 = courseHandicap - 36;
-    if (strokeIndex <= extra2) strokes += 1;
-  }
-
-  return strokes;
-}
+/** Stableford and Skins use the same signed allocation as Nassau. */
+export const strokesOnHole = allocateStrokes;
 
 /**
  * Calculate total Stableford for a player
@@ -141,7 +118,7 @@ export function calculateSkins(
       if (!player || player.courseHandicap === undefined) continue;
 
       const strokes = strokesOnHole(player.courseHandicap, hole.strokeIndex);
-      const net = hs.score - strokes;
+      const net = netScore(hs.score, strokes);
       netScores.push({ playerId: player.id, net });
     }
 
@@ -286,16 +263,14 @@ export function calculateNassauMatch(
   const matchPlayers = matchPlayerIds
     .map((id) => players.find((p) => p.id === id))
     .filter((p): p is Player => !!p && p.courseHandicap !== undefined);
-  const lowestCH = matchPlayers.length > 0
-    ? Math.min(...matchPlayers.map((p) => p.courseHandicap!))
-    : 0;
+  const lowestCH = lowestHandicap(matchPlayers.map((p) => p.courseHandicap));
 
   const format: NassauFormat = options.format ?? "best_ball";
   const handicapMode: NassauHandicapMode = options.handicapMode ?? "off_low";
 
   // Handicap used for this match: full course handicap, or strokes off the low man.
   const matchHandicap = (courseHandicap: number): number =>
-    handicapMode === "full" ? courseHandicap : courseHandicap - lowestCH;
+    playingHandicap(courseHandicap, lowestCH, handicapMode);
 
   const playerNet = (pid: string, holeNum: number): number | null => {
     const round = rounds.find((r) => r.playerId === pid);
@@ -305,7 +280,7 @@ export function calculateNassauMatch(
     if (!hs || hs.score === null) return null;
     const hole = course.holes.find((h) => h.number === holeNum);
     if (!hole) return null;
-    return hs.score - netStrokesOnHole(matchHandicap(player.courseHandicap), hole.strokeIndex);
+    return netScore(hs.score, netStrokesOnHole(matchHandicap(player.courseHandicap), hole.strokeIndex));
   };
 
   const getSideNet = (sidePlayerIds: string[], holeNum: number): number | null =>
@@ -480,22 +455,8 @@ export interface NassauMatchOptions {
   handicapMode?: NassauHandicapMode;
 }
 
-/**
- * Net strokes on a hole, allocated by stroke index (hole handicap).
- * Course handicap N > 0: one stroke on holes with index 1..N; above 18 a second
- * stroke starts again from index 1 (N = 20 -> 2 strokes on index 1-2, 1 elsewhere).
- * Plus handicaps (N < 0) give strokes back starting at index 18, then 17, ...
- * Net score = gross - netStrokesOnHole(N, index).
- */
-export function netStrokesOnHole(courseHandicap: number, strokeIndex: number): number {
-  if (!Number.isFinite(courseHandicap) || courseHandicap === 0) return 0;
-  const n = Math.round(Math.abs(courseHandicap));
-  const full = Math.floor(n / 18);
-  const rem = n % 18;
-  if (courseHandicap > 0) return full + (strokeIndex <= rem ? 1 : 0);
-  const back = full + (strokeIndex > 18 - rem ? 1 : 0);
-  return back === 0 ? 0 : -back;
-}
+/** Shared signed stroke allocation. Net score = gross - netStrokesOnHole(...). */
+export const netStrokesOnHole = allocateStrokes;
 
 /**
  * A side's net score on one hole.
@@ -595,13 +556,9 @@ export function nassauMatchStrokes(
 ): number {
   const player = players.find((p) => p.id === playerId);
   if (!player || player.courseHandicap === undefined) return 0;
-  if (match.handicapMode === "full") return netStrokesOnHole(player.courseHandicap, strokeIndex);
   const ids = [...(match.sideA?.playerIds || []), ...(match.sideB?.playerIds || [])];
-  const chs = ids
-    .map((id) => players.find((p) => p.id === id)?.courseHandicap)
-    .filter((ch): ch is number => ch !== undefined);
-  const low = chs.length > 0 ? Math.min(...chs) : 0;
-  return netStrokesOnHole(player.courseHandicap - low, strokeIndex);
+  const low = lowestHandicap(ids.map((id) => players.find((p) => p.id === id)?.courseHandicap));
+  return allocateStrokes(playingHandicap(player.courseHandicap, low, match.handicapMode ?? "off_low"), strokeIndex);
 }
 
 // ---------- Score-entry groups (foursomes) ----------
