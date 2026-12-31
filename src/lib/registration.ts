@@ -65,3 +65,36 @@ export function loadSavedProfile(): (RegistrationProfile & { handicapIndex?: num
   }
   return null;
 }
+
+export interface DeviceProfile extends RegistrationProfile {
+  handicapIndex?: number;
+  transport?: "walking" | "riding";
+  // Games and player records previously linked to this device's profile.
+  linkedPlayers?: Record<string, string>;
+}
+
+export function saveDeviceProfile(profile: DeviceProfile): void {
+  const invalid = validateRegistration(profile);
+  if (invalid) throw new Error(invalid);
+  localStorage.setItem(SAVED_PROFILE_KEY, JSON.stringify({
+    ...profile,
+    fullName: profile.fullName.trim().replace(/\s+/g, " "),
+    ghin: profile.ghin.trim(),
+    email: profile.email.trim(),
+  }));
+}
+
+export function findProfilePlayer<T extends { id: string; name: string }>(
+  players: T[],
+  profile: DeviceProfile,
+  tripId: string
+): T | undefined {
+  const linked = profile.linkedPlayers?.[tripId];
+  if (linked) {
+    const p = players.find((x) => x.id === linked);
+    if (p) return p;
+  }
+  const name = normalizePlayerName(profile.fullName);
+  const matches = players.filter((p) => normalizePlayerName(p.name) === name);
+  return matches.length === 1 ? matches[0] : undefined;
+}

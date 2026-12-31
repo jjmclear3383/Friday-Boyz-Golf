@@ -106,6 +106,7 @@ function setup(remote) {
     return mod.exports;
   }
   return {
+    load,
     db,
     store: load("src/lib/store.ts"),
     validation: load("src/lib/registration.ts"),
@@ -211,6 +212,61 @@ for (const remote of [false, true]) {
     assert.equal((await s.getPlayerRegistration("t", "a")).email, "new@example.com");
     const stored = remote ? JSON.stringify(ctx.db) : localStorage.getItem("friday-boyz-golf-trips");
     assert.ok(!stored.includes("casey@example.com"));
+  });
+}
+for (const remote of [false, true]) {
+  await test((remote ? "Supabase mock" : "local storage") + ": attach home profile to games", async () => {
+    const ctx = setup(remote);
+    const s = ctx.store;
+    const v = ctx.validation;
+    assert.deepEqual(await s.attachSavedProfile("t"), { playerId: null, changed: false });
+
+    v.saveDeviceProfile({ fullName: "  blair ", ghin: "1234567", email: "blair@example.com" });
+    assert.deepEqual(await s.attachSavedProfile("t", { playerId: "a" }), { playerId: null, changed: false });
+    assert.equal(await s.getPlayerRegistration("t", "a"), null);
+
+    assert.deepEqual(await s.attachSavedProfile("t"), { playerId: "b", changed: true });
+    assert.deepEqual(await s.attachSavedProfile("t"), { playerId: "b", changed: false });
+    assert.deepEqual(await s.getPlayerRegistration("t", "b"), {
+      fullName: "Blair", ghin: "1234567", email: "blair@example.com",
+    });
+
+    // A previously registered player keeps their data.
+    await s.registerPlayer("t", { playerId: "a", fullName: "Alex", ghin: "7654321", email: "alex@example.com" });
+
+    v.saveDeviceProfile({ ...v.loadSavedProfile(), fullName: "Blair Jones", ghin: "1111111", email: "newblair@example.com" });
+    await Promise.all([s.attachSavedProfile("t", { playerId: "b" }), s.attachSavedProfile("t")]);
+    assert.equal((await s.getPlayerRegistration("t", "b")).email, "newblair@example.com");
+    assert.equal((await s.getPlayerRegistration("t", "a")).email, "alex@example.com");
+    let trip = await s.getTrip("t");
+    assert.equal(trip.players.length, 2);
+    assert.equal(trip.teams.length, 1);
+    assert.equal(trip.scoreGroups.length, 1);
+    assert.equal(trip.rounds.find((r) => r.playerId === "a").scores[0].score, 5);
+
+    // A newly added matching player receives the profile.
+    v.saveDeviceProfile({ fullName: "Casey New", ghin: "22222222", email: "casey@example.com" });
+    const added = await s.addPlayerToTrip("t", "Casey New", 4, "long", "riding");
+    assert.deepEqual(await s.attachSavedProfile("t", { playerId: added.id }), { playerId: added.id, changed: true });
+    assert.equal((await s.getPlayerRegistration("t", added.id)).email, "casey@example.com");
+
+    // Duplicate names are not linked automatically.
+    v.saveDeviceProfile({ fullName: "Taylor", ghin: "33333333", email: "taylor@example.com" });
+    await s.addPlayerToTrip("t", "Taylor", 4, "long", "riding");
+    await s.addPlayerToTrip("t", "Taylor", 5, "long", "riding");
+    assert.deepEqual(await s.attachSavedProfile("t"), { playerId: null, changed: false });
+
+    if (remote) {
+      v.saveDeviceProfile({ fullName: "Taylor", ghin: "33333333", email: "taylor@example.com" });
+      trip = await s.getTrip("t");
+      const a = trip.players.find((p) => p.id === "a");
+      v.saveDeviceProfile({ fullName: a.name, ghin: "4444444", email: "changed@example.com" });
+      ctx.fail(true);
+      const failed = await s.attachSavedProfile("t");
+      ctx.fail(false);
+      assert.ok(failed.error);
+      assert.equal((await s.getPlayerRegistration("t", "a")).email, "alex@example.com");
+    }
   });
 }
 console.log(passed + " tests passed");
