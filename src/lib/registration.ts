@@ -71,6 +71,8 @@ export interface DeviceProfile extends RegistrationProfile {
   transport?: "walking" | "riding";
   // Games and player records previously linked to this device's profile.
   linkedPlayers?: Record<string, string>;
+  // Invite signups where the player changed the GHIN for that game only.
+  customInvitePlayers?: Record<string, string>;
 }
 
 export function saveDeviceProfile(profile: DeviceProfile): void {

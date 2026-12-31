@@ -28,6 +28,13 @@ export default function RootLayout({
       lang="en"
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
+      <head>
+        <script
+          dangerouslySetInnerHTML={{
+            __html: "try{if(new URLSearchParams(location.search).get('code')){document.documentElement.setAttribute('data-invite-pending','');setTimeout(function(){document.documentElement.removeAttribute('data-invite-pending')},8000)}}catch(e){}",
+          }}
+        />
+      </head>
       <body className="min-h-full flex flex-col bg-slate-50 text-slate-900">
         {children}
       </body>
