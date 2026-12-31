@@ -19,26 +19,61 @@ const STORAGE_KEY = "friday-boyz-golf-trips";
 // and put back on every write of teams.
 export const SCORE_GROUPS_MARKER = "__score_groups__";
 
-type StoredTeamEntry = Team & { scoreGroups?: unknown; registrations?: RegistrationMap };
+type StoredTeamEntry = Team & {
+  scoreGroups?: unknown;
+  registrations?: RegistrationMap;
+  recurringGameId?: string;
+  occurrenceDate?: string;
+};
+
+export const RECURRING_MARKER = "__recurring_occurrence__";
+
+export interface RecurringOccurrence {
+  recurringGameId: string;
+  occurrenceDate: string;
+}
+
+export function isRecurringEntry(entry: unknown): boolean {
+  return !!entry && typeof entry === "object" && (entry as { id?: unknown }).id === RECURRING_MARKER;
+}
+
+export function readOccurrence(raw: unknown): RecurringOccurrence | null {
+  if (!Array.isArray(raw)) return null;
+  const entry = raw.find(isRecurringEntry) as StoredTeamEntry | undefined;
+  if (!entry || typeof entry.recurringGameId !== "string" || typeof entry.occurrenceDate !== "string") return null;
+  return { recurringGameId: entry.recurringGameId, occurrenceDate: entry.occurrenceDate };
+}
 
 export function splitTeamsAndGroups(raw: unknown): { teams: Team[]; scoreGroups: ScoreGroup[] } {
   const list: StoredTeamEntry[] = Array.isArray(raw) ? raw : [];
   const marker = list.find((t) => t && t.id === SCORE_GROUPS_MARKER);
-  const teams = list.filter((t) => t && t.id !== SCORE_GROUPS_MARKER && !isRegistrationEntry(t));
+  const teams = list.filter((t) => t && t.id !== SCORE_GROUPS_MARKER && !isRegistrationEntry(t) && !isRecurringEntry(t));
   return { teams, scoreGroups: normalizeScoreGroups(marker?.scoreGroups) };
 }
 
 export function joinTeamsAndGroups(
   teams: Team[] = [],
   scoreGroups: ScoreGroup[] = [],
-  registrations: RegistrationMap = {}
+  registrations: RegistrationMap = {},
+  occurrence: RecurringOccurrence | null = null
 ): StoredTeamEntry[] {
-  const real = (teams || []).filter((t) => t && t.id !== SCORE_GROUPS_MARKER && !isRegistrationEntry(t));
+  const real = (teams || []).filter(
+    (t) => t && t.id !== SCORE_GROUPS_MARKER && !isRegistrationEntry(t) && !isRecurringEntry(t)
+  );
   const result: StoredTeamEntry[] = [...real];
   if (scoreGroups && scoreGroups.length > 0) {
     result.push({ id: SCORE_GROUPS_MARKER, name: SCORE_GROUPS_MARKER, playerIds: [], scoreGroups });
   }
   result.push(...registrationEntries(registrations));
+  if (occurrence) {
+    result.push({
+      id: RECURRING_MARKER,
+      name: RECURRING_MARKER,
+      playerIds: [],
+      recurringGameId: occurrence.recurringGameId,
+      occurrenceDate: occurrence.occurrenceDate,
+    });
+  }
   return result;
 }
 
@@ -100,10 +135,12 @@ export function loadTripsLocal(): Trip[] {
     const parsed = raw ? JSON.parse(raw) : [];
     if (!Array.isArray(parsed)) return [];
     // Convert older Nassau matches (team-based) to the current shape on read.
-    return parsed.map((t: Trip & { registrations?: RegistrationMap }) => {
+    return parsed.map((t: Trip & { registrations?: RegistrationMap; recurringOccurrence?: RecurringOccurrence | null }) => {
       const split = splitTeamsAndGroups(t.teams || []);
+      const occurrence = readOccurrence(t.teams) || t.recurringOccurrence || null;
       return {
         ...t,
+        recurringOccurrence: occurrence,
         teams: split.teams,
         scoreGroups: normalizeScoreGroups(t.scoreGroups ?? split.scoreGroups),
         nassauMatches: normalizeNassauMatches(t.nassauMatches, split.teams),
@@ -119,7 +156,12 @@ function saveTripsLocal(trips: Trip[]) {
   // Store groups inside teams, the same way Supabase does.
   const stored = trips.map((t) => ({
     ...t,
-    teams: joinTeamsAndGroups(t.teams || [], t.scoreGroups || []),
+    teams: joinTeamsAndGroups(
+      t.teams || [],
+      t.scoreGroups || [],
+      (t as LocalTrip).registrations || {},
+      (t as Trip & { recurringOccurrence?: RecurringOccurrence | null }).recurringOccurrence || readOccurrence(t.teams)
+    ),
     scoreGroups: undefined,
   }));
   localStorage.setItem(STORAGE_KEY, JSON.stringify(stored));
@@ -524,7 +566,7 @@ export async function saveTeams(tripId: string, teams: Team[]) {
   const { data: row } = await supabase.from("trips").select("teams").eq("id", tripId).single();
   if (!row) return;
   const groups = splitTeamsAndGroups(row.teams).scoreGroups;
-  await supabase.from("trips").update({ teams: joinTeamsAndGroups(teams, groups, readRegistrations(row.teams)) }).eq("id", tripId);
+  await supabase.from("trips").update({ teams: joinTeamsAndGroups(teams, groups, readRegistrations(row.teams), readOccurrence(row.teams)) }).eq("id", tripId);
 }
 
 export async function saveScoreGroups(tripId: string, scoreGroups: ScoreGroup[]): Promise<boolean> {
@@ -544,7 +586,7 @@ export async function saveScoreGroups(tripId: string, scoreGroups: ScoreGroup[])
   const teams = splitTeamsAndGroups(row.teams).teams;
   const { error } = await supabase
     .from("trips")
-    .update({ teams: joinTeamsAndGroups(teams, scoreGroups, readRegistrations(row.teams)) })
+    .update({ teams: joinTeamsAndGroups(teams, scoreGroups, readRegistrations(row.teams), readOccurrence(row.teams)) })
     .eq("id", tripId);
   if (error) {
     console.error("saveScoreGroups", error);
@@ -735,7 +777,7 @@ export async function removePlayerFromTrip(tripId: string, playerId: string): Pr
       const { error: tripError } = await supabase
         .from("trips")
         .update({
-          teams: joinTeamsAndGroups(pruned.changed ? pruned.teams : splitTeamsAndGroups(row.teams).teams, nextGroups, registrations),
+          teams: joinTeamsAndGroups(pruned.changed ? pruned.teams : splitTeamsAndGroups(row.teams).teams, nextGroups, registrations, readOccurrence(row.teams)),
           nassau_matches: pruned.matches,
         })
         .eq("id", tripId);
@@ -873,7 +915,7 @@ export async function registerPlayer(
       const split = splitTeamsAndGroups(row.teams);
       const { error: writeError } = await supabase
         .from("trips")
-        .update({ teams: joinTeamsAndGroups(split.teams, split.scoreGroups, registrations) })
+        .update({ teams: joinTeamsAndGroups(split.teams, split.scoreGroups, registrations, readOccurrence(row.teams)) })
         .eq("id", tripId);
       if (writeError) console.error("registerPlayer", writeError.code);
       else saved = true;
@@ -959,7 +1001,7 @@ export function attachSavedProfile(
           const split = splitTeamsAndGroups(row.teams);
           const { error: writeError } = await supabase
             .from("trips")
-            .update({ teams: joinTeamsAndGroups(split.teams, split.scoreGroups, registrations) })
+            .update({ teams: joinTeamsAndGroups(split.teams, split.scoreGroups, registrations, readOccurrence(row.teams)) })
             .eq("id", tripId);
           if (writeError) throw new Error("Could not save game registration.");
           changed = true;
@@ -981,4 +1023,91 @@ export function attachSavedProfile(
   const result = attachmentQueue.then(run, run);
   attachmentQueue = result.catch(() => undefined);
   return result;
+}
+
+export async function listTripOccurrences(): Promise<{ tripId: string; recurringGameId: string; occurrenceDate: string }[]> {
+  if (!isSupabaseConfigured) {
+    return (loadTripsLocal() as (Trip & { recurringOccurrence?: RecurringOccurrence | null })[])
+      .filter((t) => t.recurringOccurrence)
+      .map((t) => ({
+        tripId: t.id,
+        recurringGameId: t.recurringOccurrence!.recurringGameId,
+        occurrenceDate: t.recurringOccurrence!.occurrenceDate,
+      }));
+  }
+  const { data, error } = await supabase.from("trips").select("id, teams");
+  if (error || !data) return [];
+  const out: { tripId: string; recurringGameId: string; occurrenceDate: string }[] = [];
+  for (const row of data) {
+    const occ = readOccurrence(row.teams);
+    if (occ) out.push({ tripId: row.id, ...occ });
+  }
+  return out;
+}
+
+export async function markTripOccurrence(
+  tripId: string,
+  occurrence: RecurringOccurrence
+): Promise<boolean> {
+  if (!isSupabaseConfigured) {
+    const trips = loadTripsLocal() as (Trip & { recurringOccurrence?: RecurringOccurrence | null })[];
+    const trip = trips.find((t) => t.id === tripId);
+    if (!trip) return false;
+    trip.recurringOccurrence = occurrence;
+    saveTripsLocal(trips);
+    return true;
+  }
+  const { data: row, error } = await supabase.from("trips").select("teams").eq("id", tripId).single();
+  if (error || !row) return false;
+  const split = splitTeamsAndGroups(row.teams);
+  const { error: writeError } = await supabase
+    .from("trips")
+    .update({
+      teams: joinTeamsAndGroups(split.teams, split.scoreGroups, readRegistrations(row.teams), occurrence),
+    })
+    .eq("id", tripId);
+  return !writeError;
+}
+
+export async function attachPlayerRegistration(
+  tripId: string,
+  playerId: string,
+  ghin: string,
+  email: string
+): Promise<boolean> {
+  if (!ghin) return false;
+  if (!isSupabaseConfigured) {
+    const trips = loadTripsLocal() as LocalTrip[];
+    const trip = trips.find((t) => t.id === tripId);
+    const player = trip?.players.find((p) => p.id === playerId);
+    if (!trip || !player) return false;
+    trip.registrations = { ...(trip.registrations || {}), [playerId]: { ghin, email } };
+    player.ghin = ghin;
+    player.registered = true;
+    saveTripsLocal(trips);
+    return true;
+  }
+  const { data: row, error } = await supabase.from("trips").select("teams").eq("id", tripId).single();
+  if (error || !row) return false;
+  const registrations = readRegistrations(row.teams);
+  registrations[playerId] = { ghin, email };
+  const split = splitTeamsAndGroups(row.teams);
+  const { error: writeError } = await supabase
+    .from("trips")
+    .update({
+      teams: joinTeamsAndGroups(split.teams, split.scoreGroups, registrations, readOccurrence(row.teams)),
+    })
+    .eq("id", tripId);
+  return !writeError;
+}
+
+export async function deleteTripIfEmpty(tripId: string): Promise<void> {
+  if (!isSupabaseConfigured) {
+    const trips = loadTripsLocal().filter((t) => t.id !== tripId);
+    saveTripsLocal(trips);
+    return;
+  }
+  await supabase.from("scores").delete().eq("trip_id", tripId);
+  await supabase.from("players").delete().eq("trip_id", tripId);
+  await supabase.from("trips").delete().eq("id", tripId);
 }
