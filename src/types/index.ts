@@ -29,6 +29,8 @@ export interface Player {
   teeId: string; // each player can play a different tee
   transport: "walking" | "riding";
   courseHandicap?: number;
+  ghin?: string;
+  registered?: boolean;
   junk?: number;
 }
 

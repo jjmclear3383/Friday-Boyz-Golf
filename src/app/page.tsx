@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import RegistrationForm from "./registration-form";
 import { Trip, Screen, ScoreGroup } from "@/types";
 import { FOREST_CREEK_NORTH, COURSES, getCourseById, getDefaultTeeId } from "@/lib/course-data";
 import {
@@ -106,6 +107,7 @@ export default function Home() {
   // "Who are you?" per trip, remembered on this device (tripId -> playerId)
   const [meByTrip, setMeByTrip] = useState<Record<string, string>>({});
   const [switchingMe, setSwitchingMe] = useState(false);
+  const [registrationView, setRegistrationView] = useState<{ returnTo: Screen; editPlayerId?: string; initialPlayerId?: string } | null>(null);
 
   // Nassau match builder state (shared by game setup and the Nassau screen)
   const [editingMatchId, setEditingMatchId] = useState<string | null>(null);
@@ -1401,6 +1403,15 @@ export default function Home() {
     setScreen("dashboard");
   };
 
+  const openRegistrationForMe = (returnTo: Screen) => {
+    const p = currentTrip?.players.find((pl) => pl.id === meByTrip[currentTrip.id]);
+    if (p?.registered) {
+      setRegistrationView({ returnTo, editPlayerId: p.id });
+    } else {
+      setRegistrationView({ returnTo, initialPlayerId: p?.id });
+    }
+  };
+
   const Header = ({ title, onBack }: { title: string; onBack?: () => void }) => (
     <div className="sticky top-0 z-10 bg-white border-b border-slate-200 px-4 py-3 flex items-center gap-3">
       {onBack && (
@@ -1411,6 +1422,34 @@ export default function Home() {
       <h1 className="text-lg font-bold text-slate-800 flex-1">{title}</h1>
     </div>
   );
+
+  if (registrationView && currentTrip) {
+    const closeRegistration = () => {
+      setScreen(registrationView.returnTo);
+      setRegistrationView(null);
+    };
+    return (
+      <RegistrationForm
+        trip={currentTrip}
+        editPlayerId={registrationView.editPlayerId}
+        initialPlayerId={registrationView.initialPlayerId}
+        onCancel={closeRegistration}
+        onSaved={async (playerId) => {
+          const next = { ...meByTrip, [currentTrip.id]: playerId };
+          setMeByTrip(next);
+          try {
+            localStorage.setItem(ME_STORAGE_KEY, JSON.stringify(next));
+          } catch {
+            // Ignore storage errors, as the identity picker does.
+          }
+          setCurrentPlayerId(playerId);
+          setSwitchingMe(false);
+          await refreshTrips();
+          closeRegistration();
+        }}
+      />
+    );
+  }
 
   // HOME
   if (screen === "home") {
@@ -2243,6 +2282,45 @@ export default function Home() {
             </div>
           </div>
 
+          <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-2">
+            {(() => {
+              const me = currentTrip.players.find((p) => p.id === meByTrip[currentTrip.id]);
+              return (
+                <>
+                  <div className="flex items-center justify-between gap-2">
+                    <label htmlFor="dashboard-me" className="text-sm font-semibold text-slate-700">Who are you?</label>
+                    {me?.ghin && <span className="text-xs text-slate-500">GHIN {me.ghin}</span>}
+                  </div>
+                  <select
+                    id="dashboard-me"
+                    value={me?.id || ""}
+                    onChange={(e) => setMeForTrip(currentTrip.id, e.target.value || null)}
+                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-base bg-white"
+                  >
+                    <option value="">Pick yourself</option>
+                    {currentTrip.players.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                  </select>
+                  {me ? (
+                    <button
+                      type="button"
+                      onClick={() => openRegistrationForMe("dashboard")}
+                      className="w-full text-left text-sm text-green-700 font-medium py-1"
+                    >
+                      {me.registered ? "My Profile" : "Complete my profile"}
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    onClick={() => setRegistrationView({ returnTo: "dashboard" })}
+                    className="w-full text-left text-sm text-green-700 font-medium py-1"
+                  >
+                    New here? Register
+                  </button>
+                </>
+              );
+            })()}
+          </div>
+
           {renderGroupsSection()}
 
           <div className="grid grid-cols-2 gap-3">
@@ -2420,13 +2498,22 @@ export default function Home() {
                 You: <span className="font-semibold text-slate-800">{me.name}</span>
                 {myGroup ? " · " + myGroup.name : ""}
               </span>
-              <button
-                type="button"
-                onClick={() => setSwitchingMe(true)}
-                className="text-green-700 font-medium text-sm py-1"
-              >
-                Not you? Switch
-              </button>
+              <div className="flex items-center gap-3 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => openRegistrationForMe("score-entry")}
+                  className="text-green-700 font-medium text-sm py-1"
+                >
+                  {me.registered ? "Profile" : "Complete profile"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSwitchingMe(true)}
+                  className="text-green-700 font-medium text-sm py-1"
+                >
+                  Not you? Switch
+                </button>
+              </div>
             </div>
           )}
 
@@ -2456,6 +2543,18 @@ export default function Home() {
                     </button>
                   );
                 })}
+              </div>
+              <div className="border-t border-slate-100 pt-3 space-y-2">
+                <button
+                  type="button"
+                  onClick={() => setRegistrationView({ returnTo: "score-entry" })}
+                  className="w-full border border-green-200 text-green-700 font-medium py-2.5 rounded-lg bg-white"
+                >
+                  New here? Register
+                </button>
+                <p className="text-xs text-slate-500 text-center">
+                  Already on the list? Register and choose your name to add your GHIN and email.
+                </p>
               </div>
               {me && switchingMe && (
                 <button
