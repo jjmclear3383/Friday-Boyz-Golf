@@ -1,3 +1,4 @@
+import { explicitPots } from "./pots";
 import { addPlayerToTrip, attachPlayerRegistration, createTrip, deleteTripIfEmpty, listTripOccurrences, markTripOccurrence } from "./store";
 import {
   listRecurringGames,
@@ -43,6 +44,7 @@ async function ensureRecurringGamesInner(today: Date): Promise<number> {
         courseId: game.courseId,
         selectedTeeId: game.teeId,
         buyIn: game.settings.buyIn,
+        ...(explicitPots(game.settings) || {}),
         stablefordPct: game.settings.stablefordPct,
         skinsPct: game.settings.skinsPct,
         placePcts: game.settings.placePcts,

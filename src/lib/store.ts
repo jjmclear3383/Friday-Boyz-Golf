@@ -1,6 +1,7 @@
 "use client";
 
 import { Trip, Player, PlayerRound, Team, NassauMatch, ScoreGroup } from "@/types";
+import { POTS_MARKER, isPotsEntry, readPots, explicitPots, legacyPotFields, type GamePots } from "./pots";
 import { FOREST_CREEK_NORTH, getCourseById } from "./course-data";
 import { calculateCourseHandicap, generateInviteCode, normalizeNassauMatches, normalizeScoreGroups } from "./calculations";
 import { supabase, isSupabaseConfigured } from "./supabase";
@@ -24,6 +25,8 @@ type StoredTeamEntry = Team & {
   registrations?: RegistrationMap;
   recurringGameId?: string;
   occurrenceDate?: string;
+  stablefordBuyIn?: number;
+  skinsBuyIn?: number;
 };
 
 export const RECURRING_MARKER = "__recurring_occurrence__";
@@ -47,7 +50,7 @@ export function readOccurrence(raw: unknown): RecurringOccurrence | null {
 export function splitTeamsAndGroups(raw: unknown): { teams: Team[]; scoreGroups: ScoreGroup[] } {
   const list: StoredTeamEntry[] = Array.isArray(raw) ? raw : [];
   const marker = list.find((t) => t && t.id === SCORE_GROUPS_MARKER);
-  const teams = list.filter((t) => t && t.id !== SCORE_GROUPS_MARKER && !isRegistrationEntry(t) && !isRecurringEntry(t));
+  const teams = list.filter((t) => t && t.id !== SCORE_GROUPS_MARKER && !isRegistrationEntry(t) && !isRecurringEntry(t) && !isPotsEntry(t));
   return { teams, scoreGroups: normalizeScoreGroups(marker?.scoreGroups) };
 }
 
@@ -55,10 +58,11 @@ export function joinTeamsAndGroups(
   teams: Team[] = [],
   scoreGroups: ScoreGroup[] = [],
   registrations: RegistrationMap = {},
-  occurrence: RecurringOccurrence | null = null
+  occurrence: RecurringOccurrence | null = null,
+  pots: GamePots | null = null
 ): StoredTeamEntry[] {
   const real = (teams || []).filter(
-    (t) => t && t.id !== SCORE_GROUPS_MARKER && !isRegistrationEntry(t) && !isRecurringEntry(t)
+    (t) => t && t.id !== SCORE_GROUPS_MARKER && !isRegistrationEntry(t) && !isRecurringEntry(t) && !isPotsEntry(t)
   );
   const result: StoredTeamEntry[] = [...real];
   if (scoreGroups && scoreGroups.length > 0) {
@@ -72,6 +76,15 @@ export function joinTeamsAndGroups(
       playerIds: [],
       recurringGameId: occurrence.recurringGameId,
       occurrenceDate: occurrence.occurrenceDate,
+    });
+  }
+  if (pots) {
+    result.push({
+      id: POTS_MARKER,
+      name: POTS_MARKER,
+      playerIds: [],
+      stablefordBuyIn: pots.stablefordBuyIn,
+      skinsBuyIn: pots.skinsBuyIn,
     });
   }
   return result;
@@ -91,6 +104,7 @@ function mapTripRow(row: any, players: Player[] = [], rounds: PlayerRound[] = []
     courseId: row.course_id || FOREST_CREEK_NORTH.id,
     selectedTeeId: row.selected_tee_id || "long",
     buyIn: Number(row.buy_in) || 0,
+    ...(readPots(row.teams) || {}),
     stablefordPct: Number(row.stableford_pct) || 80,
     skinsPct: Number(row.skins_pct) || 20,
     placePcts: row.place_pcts || [50, 30, 20],
@@ -141,6 +155,7 @@ export function loadTripsLocal(): Trip[] {
       return {
         ...t,
         recurringOccurrence: occurrence,
+        ...(readPots(t.teams) || {}),
         teams: split.teams,
         scoreGroups: normalizeScoreGroups(t.scoreGroups ?? split.scoreGroups),
         nassauMatches: normalizeNassauMatches(t.nassauMatches, split.teams),
@@ -160,7 +175,8 @@ function saveTripsLocal(trips: Trip[]) {
       t.teams || [],
       t.scoreGroups || [],
       (t as LocalTrip).registrations || {},
-      (t as Trip & { recurringOccurrence?: RecurringOccurrence | null }).recurringOccurrence || readOccurrence(t.teams)
+      (t as Trip & { recurringOccurrence?: RecurringOccurrence | null }).recurringOccurrence || readOccurrence(t.teams),
+      explicitPots(t) || readPots(t.teams)
     ),
     scoreGroups: undefined,
   }));
@@ -284,6 +300,8 @@ export async function createTrip(data: {
   buyIn: number;
   stablefordPct: number;
   skinsPct: number;
+  stablefordBuyIn?: number;
+  skinsBuyIn?: number;
   placePcts?: number[];
   selectedGames?: ("stableford" | "skins" | "nassau")[];
   nassauFront?: number;
@@ -299,6 +317,7 @@ export async function createTrip(data: {
     ? data.selectedGames
     : ["stableford", "skins"]) as ("stableford" | "skins" | "nassau")[];
 
+  const pots = explicitPots(data);
   if (!isSupabaseConfigured) {
     const trip: Trip = {
       id: crypto.randomUUID(),
@@ -308,6 +327,7 @@ export async function createTrip(data: {
       courseId,
       selectedTeeId: data.selectedTeeId,
       buyIn: data.buyIn,
+      ...(pots || {}),
       stablefordPct: data.stablefordPct,
       skinsPct: data.skinsPct,
       placePcts: data.placePcts || [50, 30, 20],
@@ -350,6 +370,7 @@ export async function createTrip(data: {
       junk_allowed: data.junkAllowed || false,
       junk_amount: data.junkAmount || 0,
       invite_code: inviteCode,
+      ...(pots ? { teams: joinTeamsAndGroups([], [], {}, null, pots) } : {}),
     })
     .select()
     .single();
@@ -566,7 +587,7 @@ export async function saveTeams(tripId: string, teams: Team[]) {
   const { data: row } = await supabase.from("trips").select("teams").eq("id", tripId).single();
   if (!row) return;
   const groups = splitTeamsAndGroups(row.teams).scoreGroups;
-  await supabase.from("trips").update({ teams: joinTeamsAndGroups(teams, groups, readRegistrations(row.teams), readOccurrence(row.teams)) }).eq("id", tripId);
+  await supabase.from("trips").update({ teams: joinTeamsAndGroups(teams, groups, readRegistrations(row.teams), readOccurrence(row.teams), readPots(row.teams)) }).eq("id", tripId);
 }
 
 export async function saveScoreGroups(tripId: string, scoreGroups: ScoreGroup[]): Promise<boolean> {
@@ -586,7 +607,7 @@ export async function saveScoreGroups(tripId: string, scoreGroups: ScoreGroup[])
   const teams = splitTeamsAndGroups(row.teams).teams;
   const { error } = await supabase
     .from("trips")
-    .update({ teams: joinTeamsAndGroups(teams, scoreGroups, readRegistrations(row.teams), readOccurrence(row.teams)) })
+    .update({ teams: joinTeamsAndGroups(teams, scoreGroups, readRegistrations(row.teams), readOccurrence(row.teams), readPots(row.teams)) })
     .eq("id", tripId);
   if (error) {
     console.error("saveScoreGroups", error);
@@ -777,7 +798,7 @@ export async function removePlayerFromTrip(tripId: string, playerId: string): Pr
       const { error: tripError } = await supabase
         .from("trips")
         .update({
-          teams: joinTeamsAndGroups(pruned.changed ? pruned.teams : splitTeamsAndGroups(row.teams).teams, nextGroups, registrations, readOccurrence(row.teams)),
+          teams: joinTeamsAndGroups(pruned.changed ? pruned.teams : splitTeamsAndGroups(row.teams).teams, nextGroups, registrations, readOccurrence(row.teams), readPots(row.teams)),
           nassau_matches: pruned.matches,
         })
         .eq("id", tripId);
@@ -915,7 +936,7 @@ export async function registerPlayer(
       const split = splitTeamsAndGroups(row.teams);
       const { error: writeError } = await supabase
         .from("trips")
-        .update({ teams: joinTeamsAndGroups(split.teams, split.scoreGroups, registrations, readOccurrence(row.teams)) })
+        .update({ teams: joinTeamsAndGroups(split.teams, split.scoreGroups, registrations, readOccurrence(row.teams), readPots(row.teams)) })
         .eq("id", tripId);
       if (writeError) console.error("registerPlayer", writeError.code);
       else saved = true;
@@ -1001,7 +1022,7 @@ export function attachSavedProfile(
           const split = splitTeamsAndGroups(row.teams);
           const { error: writeError } = await supabase
             .from("trips")
-            .update({ teams: joinTeamsAndGroups(split.teams, split.scoreGroups, registrations, readOccurrence(row.teams)) })
+            .update({ teams: joinTeamsAndGroups(split.teams, split.scoreGroups, registrations, readOccurrence(row.teams), readPots(row.teams)) })
             .eq("id", tripId);
           if (writeError) throw new Error("Could not save game registration.");
           changed = true;
@@ -1063,7 +1084,7 @@ export async function markTripOccurrence(
   const { error: writeError } = await supabase
     .from("trips")
     .update({
-      teams: joinTeamsAndGroups(split.teams, split.scoreGroups, readRegistrations(row.teams), occurrence),
+      teams: joinTeamsAndGroups(split.teams, split.scoreGroups, readRegistrations(row.teams), occurrence, readPots(row.teams)),
     })
     .eq("id", tripId);
   return !writeError;
@@ -1095,7 +1116,7 @@ export async function attachPlayerRegistration(
   const { error: writeError } = await supabase
     .from("trips")
     .update({
-      teams: joinTeamsAndGroups(split.teams, split.scoreGroups, registrations, readOccurrence(row.teams)),
+      teams: joinTeamsAndGroups(split.teams, split.scoreGroups, registrations, readOccurrence(row.teams), readPots(row.teams)),
     })
     .eq("id", tripId);
   return !writeError;
@@ -1110,4 +1131,32 @@ export async function deleteTripIfEmpty(tripId: string): Promise<void> {
   await supabase.from("scores").delete().eq("trip_id", tripId);
   await supabase.from("players").delete().eq("trip_id", tripId);
   await supabase.from("trips").delete().eq("id", tripId);
+}
+
+export async function updateTripPots(tripId: string, input: GamePots): Promise<boolean> {
+  const pots = explicitPots(input);
+  if (!pots) return false;
+  const fields = legacyPotFields(pots);
+  if (!isSupabaseConfigured) {
+    const trips = loadTripsLocal();
+    const trip = trips.find((t) => t.id === tripId);
+    if (!trip) return false;
+    Object.assign(trip, fields);
+    saveTripsLocal(trips);
+    return true;
+  }
+  const { data: row, error } = await supabase.from("trips").select("teams").eq("id", tripId).single();
+  if (error || !row) return false;
+  const split = splitTeamsAndGroups(row.teams);
+  const { data, error: writeError } = await supabase
+    .from("trips")
+    .update({
+      buy_in: fields.buyIn,
+      stableford_pct: fields.stablefordPct,
+      skins_pct: fields.skinsPct,
+      teams: joinTeamsAndGroups(split.teams, split.scoreGroups, readRegistrations(row.teams), readOccurrence(row.teams), pots),
+    })
+    .eq("id", tripId)
+    .select("id");
+  return !writeError && !!data && data.length > 0;
 }

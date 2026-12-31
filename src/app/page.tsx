@@ -4,6 +4,8 @@ import { useEffect, useState } from "react";
 import RegistrationForm from "./registration-form";
 import BuddyPicker from "./buddy-picker";
 import WeeklyGames from "./weekly-games";
+import { PotInputs, GamePotSettings, moneyFieldsForGames } from "./pot-inputs";
+import { calculateGamePots, formatMoney, type PotDraft } from "@/lib/pots";
 import { Trip, Screen, ScoreGroup } from "@/types";
 import { FOREST_CREEK_NORTH, COURSES, getCourseById, getDefaultTeeId } from "@/lib/course-data";
 import {
@@ -102,12 +104,22 @@ export default function Home() {
   const [endDate, setEndDate] = useState("");
   const [selectedCourseId, setSelectedCourseId] = useState("forest-creek-north");
   const [selectedTee, setSelectedTee] = useState("long");
-  const [buyIn, setBuyIn] = useState(100);
-  const [stablefordPct, setStablefordPct] = useState(80);
-  const [skinsPct, setSkinsPct] = useState(20);
+
   const [placePcts, setPlacePcts] = useState<number[]>([50, 30, 20]);
   // No games are pre-selected; the user picks the ones they want.
   const [selectedGames, setSelectedGames] = useState<("stableford" | "skins" | "nassau")[]>([]);
+  const [potOverrides, setPotOverrides] = useState<Partial<PotDraft>>({});
+  const bothMoneyGames = selectedGames.includes("stableford") && selectedGames.includes("skins");
+  const potDraft: PotDraft = {
+    stableford: potOverrides.stableford ?? (bothMoneyGames ? "80" : "100"),
+    skins: potOverrides.skins ?? (bothMoneyGames || !selectedGames.includes("skins") ? "20" : "100"),
+  };
+  const changePotDraft = (next: PotDraft) => {
+    const changed: Partial<PotDraft> = {};
+    if (next.stableford !== potDraft.stableford) changed.stableford = next.stableford;
+    if (next.skins !== potDraft.skins) changed.skins = next.skins;
+    setPotOverrides((prev) => ({ ...prev, ...changed }));
+  };
 
   const [joinName, setJoinName] = useState("");
   const [joinIndex, setJoinIndex] = useState("");
@@ -280,15 +292,9 @@ export default function Home() {
     const hasStableford = selectedGames.includes("stableford");
     const hasSkins = selectedGames.includes("skins");
 
-    const sf = hasStableford ? (Number(stablefordPct) || 0) : 0;
-    const sk = hasSkins ? (Number(skinsPct) || 0) : 0;
+    const money = moneyFieldsForGames(potDraft, selectedGames);
+    if (!money.fields) return alert(money.error || "Enter valid buy-in amounts.");
 
-    if (hasStableford && hasSkins && sf + sk !== 100) {
-      return alert("Stableford % + Skins % must equal 100");
-    }
-    if (hasStableford && !hasSkins && sf !== 100) {
-      // allow pure stableford
-    }
     if (hasStableford) {
       const totalPlace = placePcts.reduce((a, b) => a + (Number(b) || 0), 0);
       if (totalPlace !== 100) {
@@ -302,9 +308,7 @@ export default function Home() {
       endDate: endDate || startDate || localToday(),
       courseId: selectedCourseId,
       selectedTeeId: selectedTee,
-      buyIn: (hasStableford || hasSkins) ? (Number(buyIn) || 0) : 0,
-      stablefordPct: hasStableford ? (hasSkins ? sf : 100) : 0,
-      skinsPct: hasSkins ? (hasStableford ? sk : 100) : 0,
+      ...money.fields,
       placePcts: placePcts.map((p) => Number(p) || 0),
       selectedGames,
       nassauFront: selectedGames.includes("nassau") ? Number(frontAmt) || 0 : 0,
@@ -321,6 +325,7 @@ export default function Home() {
     setStartDate(localToday());
     setEndDate(localToday());
     setSelectedGames([]);
+    setPotOverrides({});
   };
 
   const handleJoinAsPlayer = async () => {
@@ -1706,17 +1711,7 @@ export default function Home() {
               </div>
             </div>
 
-            {(selectedGames.includes("stableford") || selectedGames.includes("skins")) && (
-              <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1">Buy-in per player ($)</label>
-                <input
-                  type="number"
-                  value={buyIn}
-                  onChange={(e) => setBuyIn(Number(e.target.value))}
-                  className="w-full border border-slate-300 rounded-lg px-3 py-3 text-base"
-                />
-              </div>
-            )}
+            <PotInputs selectedGames={selectedGames} value={potDraft} onChange={changePotDraft} />
 
             {selectedGames.includes("stableford") && (
               <div>
@@ -2081,19 +2076,7 @@ export default function Home() {
             <p className="text-xs text-slate-500 mt-1">Select one or more.</p>
           </div>
 
-          {(selectedGames.includes("stableford") || selectedGames.includes("skins")) && (
-          <div>
-            <label className="block text-sm font-medium text-slate-700 mb-1">
-              Buy-in per player ($)
-            </label>
-            <input
-              type="number"
-              value={buyIn}
-              onChange={(e) => setBuyIn(Number(e.target.value))}
-              className="w-full border border-slate-300 rounded-lg px-3 py-3 text-base"
-            />
-          </div>
-          )}
+          <PotInputs selectedGames={selectedGames} value={potDraft} onChange={changePotDraft} />
 
           {selectedGames.includes("stableford") && (
           <div>
@@ -2221,7 +2204,7 @@ export default function Home() {
 
           <div className="bg-green-50 border border-green-200 rounded-lg p-3 text-sm text-green-800">
             {(selectedGames.includes("stableford") || selectedGames.includes("skins")) && (
-              <div>Total pot = players × buy-in.</div>
+              <div>Each game&apos;s total pot = players × that game&apos;s buy-in.</div>
             )}
             {selectedGames.includes("nassau") && (
               <div>Nassau: Front ${frontAmt} · Back ${backAmt} · Overall ${overallAmt}</div>
@@ -2624,6 +2607,17 @@ export default function Home() {
             </button>
           </div>
 
+          <GamePotSettings
+            key={currentTrip.id}
+            trip={currentTrip}
+            onSaved={async () => {
+              const id = currentTrip.id;
+              const updated = await getTrip(id);
+              if (updated) setCurrentTrip(updated);
+              await refreshTrips();
+            }}
+          />
+
           <div className="bg-white rounded-xl border border-slate-200 p-3">
             <div className="text-xs font-medium text-slate-500 mb-2">
               Change Tee Box
@@ -3011,6 +3005,13 @@ export default function Home() {
       <div className="min-h-screen flex flex-col max-w-md mx-auto bg-slate-50">
         <Header title="Stableford" onBack={() => setScreen("dashboard")} />
 
+        <div className="px-4 py-2 bg-white border-b text-sm text-slate-500">
+          {(() => {
+            const pots = calculateGamePots(currentTrip, currentTrip.players.length);
+            return "Stableford pot: " + formatMoney(pots.stablefordPot) + " (" + formatMoney(pots.stablefordBuyIn) + " per player × " + currentTrip.players.length + ")";
+          })()}
+        </div>
+
         <div className="flex-1 p-4">
           <p className="text-xs text-slate-500 mb-2">
             Ranked by score vs handicap (points − (36 − CH)). Eagle 4 · Birdie 3 · Par 2 · Bogey 1
@@ -3058,10 +3059,7 @@ export default function Home() {
     const { holeWinners, skinsCount } = calculateSkins(currentTrip.rounds, currentTrip.players, getCourseById(currentTrip.courseId) || FOREST_CREEK_NORTH);
 
     const numPlayers = currentTrip.players.length;
-    const buyIn = currentTrip.buyIn ?? 0;
-    const skinsPct = currentTrip.skinsPct ?? 20;
-    const totalPot = numPlayers * buyIn;
-    const skinsPot = totalPot * (skinsPct / 100);
+    const { skinsPot, skinsBuyIn } = calculateGamePots(currentTrip, numPlayers);
     const totalSkinsWon = Object.values(skinsCount).reduce((a, b) => a + b, 0);
     const valuePerSkin = totalSkinsWon > 0 ? skinsPot / totalSkinsWon : 0;
 
@@ -3078,7 +3076,7 @@ export default function Home() {
         <Header title="Skins" onBack={() => setScreen("dashboard")} />
 
         <div className="px-4 py-2 bg-white border-b text-sm text-slate-500">
-          Skins pot: ${skinsPot.toFixed(0)} ({skinsPct}% of ${totalPot}) · ${valuePerSkin.toFixed(2)} per skin · No carry-overs
+          Skins pot: {formatMoney(skinsPot)} ({formatMoney(skinsBuyIn)} per player × {numPlayers}) · {formatMoney(valuePerSkin)} per skin · No carry-overs
         </div>
 
         <div className="flex-1 overflow-y-auto">
@@ -3292,13 +3290,8 @@ export default function Home() {
     const showNassau = games.includes("nassau");
 
     const numPlayers = currentTrip.players.length;
-    const buyIn = currentTrip.buyIn ?? 0;
-    const stablefordPct = currentTrip.stablefordPct ?? 80;
-    const skinsPct = currentTrip.skinsPct ?? 20;
     const placePcts = currentTrip.placePcts ?? [50, 30, 20];
-    const totalPot = numPlayers * buyIn;
-    const stablefordPot = totalPot * (stablefordPct / 100);
-    const skinsPot = totalPot * (skinsPct / 100);
+    const { stablefordBuyIn, skinsBuyIn, stablefordPot, skinsPot, totalPot } = calculateGamePots(currentTrip, numPlayers);
 
     const stablefordStandings = currentTrip.players
       .map((p) => {
@@ -3349,10 +3342,10 @@ export default function Home() {
           <div className="bg-green-50 border border-green-200 rounded-xl p-4 text-sm">
             <div className="font-semibold text-green-900 mb-2">Money Summary</div>
             <div className="space-y-1 text-green-800">
-              <div className="flex justify-between"><span>Buy-in</span><span>${buyIn} × {numPlayers} players</span></div>
-              <div className="flex justify-between font-medium"><span>Total Pot</span><span>${totalPot.toFixed(0)}</span></div>
-              {showStableford && <div className="flex justify-between"><span>Stableford ({stablefordPct}%)</span><span>${stablefordPot.toFixed(0)}</span></div>}
-              {showSkins && <div className="flex justify-between"><span>Skins ({skinsPct}%)</span><span>${skinsPot.toFixed(0)}</span></div>}
+
+              {showStableford && <div className="flex justify-between gap-2"><span>Stableford pot ({formatMoney(stablefordBuyIn)} per player × {numPlayers})</span><span>{formatMoney(stablefordPot)}</span></div>}
+              {showSkins && <div className="flex justify-between gap-2"><span>Skins pot ({formatMoney(skinsBuyIn)} per player × {numPlayers})</span><span>{formatMoney(skinsPot)}</span></div>}
+              {(showStableford || showSkins) && <div className="flex justify-between font-medium"><span>Total Pot</span><span>{formatMoney(totalPot)}</span></div>}
               {showNassau && <div className="flex justify-between"><span>Nassau</span><span>Fixed amounts</span></div>}
               {showStableford && (
                 <div className="text-xs text-green-700 mt-1">
@@ -3381,7 +3374,7 @@ export default function Home() {
           {showStableford && (
           <div>
             <h2 className="text-sm font-semibold text-slate-500 uppercase mb-2">
-              Stableford (pot ${stablefordPot.toFixed(0)})
+              Stableford (pot {formatMoney(stablefordPot)})
             </h2>
             <div className="bg-white rounded-xl border border-slate-200 divide-y">
               {stablefordStandings.map((s, i) => {
@@ -3416,7 +3409,7 @@ export default function Home() {
           {showSkins && (
           <div>
             <h2 className="text-sm font-semibold text-slate-500 uppercase mb-2">
-              Skins (${valuePerSkin.toFixed(2)} each · pot ${skinsPot.toFixed(0)})
+              Skins (${valuePerSkin.toFixed(2)} each · pot {formatMoney(skinsPot)})
             </h2>
             <div className="bg-white rounded-xl border border-slate-200 divide-y">
               {skinsStandings.map((s, i) => (

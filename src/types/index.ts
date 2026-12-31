@@ -100,6 +100,9 @@ export interface Trip {
   courseId: string;
   selectedTeeId: string;
   buyIn: number; // amount each player puts in
+  // Separate per-player buy-ins, stored as a hidden entry in trips.teams.
+  stablefordBuyIn?: number;
+  skinsBuyIn?: number;
   stablefordPct: number; // e.g. 80
   skinsPct: number; // e.g. 20
   // % of the Stableford pot for 1st, 2nd, 3rd (should sum to 100)

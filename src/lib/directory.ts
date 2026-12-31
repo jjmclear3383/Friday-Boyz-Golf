@@ -1,4 +1,5 @@
 import { supabase, isSupabaseConfigured } from "./supabase";
+import { explicitPots } from "./pots";
 import {
   loadSavedProfile,
   normalizePlayerName,
@@ -22,6 +23,8 @@ const LOCAL_RECURRING_KEY = "friday-boyz-golf-recurring";
 
 export interface RecurringSettings {
   buyIn: number;
+  stablefordBuyIn?: number;
+  skinsBuyIn?: number;
   stablefordPct: number;
   skinsPct: number;
   placePcts: number[];
@@ -236,6 +239,7 @@ function mapRecurring(row: Record<string, any>): RecurringGame {
     playerIds: Array.isArray(row.player_ids) ? row.player_ids.filter((id: unknown) => typeof id === "string") : [],
     settings: {
       buyIn: Number(settings.buyIn) || 0,
+      ...(explicitPots(settings) || {}),
       stablefordPct: Number(settings.stablefordPct) || 0,
       skinsPct: Number(settings.skinsPct) || 0,
       placePcts: Array.isArray(settings.placePcts) ? settings.placePcts.map((n: unknown) => Number(n) || 0) : [50, 30, 20],
