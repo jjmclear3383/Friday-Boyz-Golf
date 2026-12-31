@@ -1,6 +1,8 @@
 "use client";
 
 import { useState } from "react";
+import { PotInputs, moneyFieldsForGames } from "./pot-inputs";
+import { draftFromSource, type PotDraft } from "@/lib/pots";
 import { COURSES, getCourseById, getDefaultTeeId, FOREST_CREEK_NORTH } from "@/lib/course-data";
 import {
   saveRecurringGame,
@@ -45,6 +47,18 @@ export default function WeeklyGames({
   const [playerIds, setPlayerIds] = useState<string[]>([]);
   const [settings, setSettings] = useState<RecurringSettings>(defaultSettings());
   const [error, setError] = useState("");
+  const [potOverrides, setPotOverrides] = useState<Partial<PotDraft>>({});
+  const bothMoneyGames = settings.selectedGames.includes("stableford") && settings.selectedGames.includes("skins");
+  const potDraft: PotDraft = {
+    stableford: potOverrides.stableford ?? (bothMoneyGames ? "80" : "100"),
+    skins: potOverrides.skins ?? (bothMoneyGames || !settings.selectedGames.includes("skins") ? "20" : "100"),
+  };
+  const changePotDraft = (next: PotDraft) => {
+    const changed: Partial<PotDraft> = {};
+    if (next.stableford !== potDraft.stableford) changed.stableford = next.stableford;
+    if (next.skins !== potDraft.skins) changed.skins = next.skins;
+    setPotOverrides((prev) => ({ ...prev, ...changed }));
+  };
 
   const startNew = () => {
     setEditing("new");
@@ -55,6 +69,7 @@ export default function WeeklyGames({
     setTime("");
     setPlayerIds([]);
     setSettings(defaultSettings());
+    setPotOverrides({});
     setError("");
   };
 
@@ -67,12 +82,15 @@ export default function WeeklyGames({
     setTime(g.teeTime);
     setPlayerIds(g.playerIds);
     setSettings(g.settings);
+    setPotOverrides(draftFromSource(g.settings));
     setError("");
   };
 
   const save = async () => {
     if (!name.trim()) return setError("Enter a name for the weekly game.");
     if (settings.selectedGames.length === 0) return setError("Select at least one game.");
+    const money = moneyFieldsForGames(potDraft, settings.selectedGames);
+    if (!money.fields) return setError(money.error || "Enter valid buy-in amounts.");
     const saved = await saveRecurringGame({
       id: editing && editing !== "new" ? editing.id : undefined,
       name: name.trim(),
@@ -81,7 +99,7 @@ export default function WeeklyGames({
       dayOfWeek: day,
       teeTime: time,
       playerIds,
-      settings,
+      settings: { ...settings, stablefordBuyIn: undefined, skinsBuyIn: undefined, ...money.fields },
       active: editing && editing !== "new" ? editing.active : true,
     });
     if (!saved) return setError("Could not save the weekly game.");
@@ -208,16 +226,12 @@ export default function WeeklyGames({
               </label>
             ))}
           </div>
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs text-slate-500">Buy-in</label>
-              <input type="number" value={settings.buyIn} onChange={(e) => setSettings({ ...settings, buyIn: Number(e.target.value) })} className="w-full border border-slate-300 rounded-lg px-2 py-2 text-sm" />
-            </div>
-            <div>
-              <label className="block text-xs text-slate-500">Stableford %</label>
-              <input type="number" value={settings.stablefordPct} onChange={(e) => setSettings({ ...settings, stablefordPct: Number(e.target.value) })} className="w-full border border-slate-300 rounded-lg px-2 py-2 text-sm" />
-            </div>
-          </div>
+          <PotInputs
+            selectedGames={settings.selectedGames}
+            value={potDraft}
+            onChange={changePotDraft}
+            playerCount={playerIds.length}
+          />
           {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
           <div className="grid grid-cols-2 gap-2">
             <button type="button" onClick={() => setEditing(null)} className="border border-slate-300 rounded-lg py-2 text-sm">Cancel</button>
