@@ -21,6 +21,7 @@ import {
   clearAllTrips,
 } from "@/lib/store";
 import { isSupabaseConfigured } from "@/lib/supabase";
+import { netScore } from "@/lib/handicaps";
 import {
   calculatePlayerStableford,
   calculateSkins,
@@ -28,7 +29,8 @@ import {
   pointsRelativeToPar,
   calculateNassauMatch,
   strokesOnHole,
-  netStrokesOnHole,
+  formatHandicap,
+  parseHandicap,
   nassauSideName,
   nassauMatchStrokes,
   randomizeScoreGroups,
@@ -46,6 +48,27 @@ function localToday(): string {
   const d = new Date();
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+function StrokeMarker({ strokes, compact = false }: { strokes: number; compact?: boolean }) {
+  if (strokes === 0) return null;
+  const given = strokes < 0;
+  const count = Math.abs(strokes);
+  const label = given
+    ? "Gives " + count + (count === 1 ? " stroke" : " strokes") + ": adds " + count + " to net score"
+    : "Receives " + count + (count === 1 ? " stroke" : " strokes");
+  return (
+    <span
+      title={label}
+      aria-label={label}
+      className={
+        (given ? "text-red-600 font-semibold" : "text-green-700") +
+        (compact ? " block text-[9px] leading-tight whitespace-nowrap" : " ml-1" + (given ? " text-xs" : ""))
+      }
+    >
+      {given ? (compact ? "+" + count : "(gives " + count + ")") : "*".repeat(count)}
+    </span>
+  );
 }
 
 export default function Home() {
@@ -203,8 +226,8 @@ export default function Home() {
 
   const handleJoinAsPlayer = async () => {
     if (!currentTripId || !joinName.trim()) return;
-    const idx = parseFloat(joinIndex);
-    if (isNaN(idx)) return alert("Enter a valid Handicap Index");
+    const idx = parseHandicap(joinIndex);
+    if (!Number.isFinite(idx)) return alert("Enter a valid Handicap Index, for example 12.4 or +2");
 
     // Fall back to the trip's default tee when the selected tee isn't on this course
     // (e.g. the "long" default on a Pinehurst trip).
@@ -233,7 +256,7 @@ export default function Home() {
         : course.tees[0].id;
     setEditingPlayerId(p.id);
     setEditPlayerName(p.name);
-    setEditPlayerIndex(String(p.handicapIndex));
+    setEditPlayerIndex(formatHandicap(p.handicapIndex));
     setEditPlayerTee(teeId);
     setEditPlayerTransport(p.transport === "walking" ? "walking" : "riding");
   };
@@ -243,8 +266,8 @@ export default function Home() {
   const handleSavePlayerEdit = async () => {
     if (!currentTripId || !editingPlayerId) return;
     if (!editPlayerName.trim()) return alert("Please enter a name");
-    const idx = parseFloat(editPlayerIndex);
-    if (isNaN(idx)) return alert("Enter a valid Handicap Index");
+    const idx = parseHandicap(editPlayerIndex);
+    if (!Number.isFinite(idx)) return alert("Enter a valid Handicap Index, for example 12.4 or +2");
     const ok = await updatePlayerDetails(currentTripId, editingPlayerId, {
       name: editPlayerName.trim(),
       handicapIndex: idx,
@@ -287,12 +310,16 @@ export default function Home() {
         <div>
           <label className="block text-xs font-medium text-slate-600 mb-1">Handicap Index</label>
           <input
-            type="number"
-            step="0.1"
+            type="text"
+            inputMode="text"
+            autoComplete="off"
+            aria-label="Handicap Index"
+            placeholder="12.4 or +2"
             value={editPlayerIndex}
             onChange={(e) => setEditPlayerIndex(e.target.value)}
             className="w-full border border-slate-300 rounded-lg px-3 py-2 text-base bg-white"
           />
+          <p className="mt-1 text-xs text-slate-500">For a plus handicap, enter +2 or +2.4.</p>
         </div>
         <div>
           <label className="block text-xs font-medium text-slate-600 mb-1">Tee</label>
@@ -530,7 +557,7 @@ export default function Home() {
                 <div key={p.id} className="flex items-center justify-between gap-2 px-3 py-2">
                   <div className="min-w-0">
                     <div className="text-sm font-medium truncate">{p.name}</div>
-                    <div className="text-xs text-slate-400">CH {p.courseHandicap ?? "-"}</div>
+                    <div className="text-xs text-slate-400">CH {p.courseHandicap == null ? "-" : formatHandicap(p.courseHandicap)}</div>
                   </div>
                   <div className="flex gap-2 shrink-0">
                     <button
@@ -779,7 +806,7 @@ export default function Home() {
     const course = getCourseById(trip.courseId) || FOREST_CREEK_NORTH;
     const sideAIds = m.sideA?.playerIds || [];
     const sideBIds = m.sideB?.playerIds || [];
-    const showPlayerRows = m.type !== "1v1" && m.format !== "aggregate";
+    const showPlayerRows = m.type !== "1v1" || sideAIds.length > 1 || sideBIds.length > 1;
 
     // Individual net score, using the same strokes the match uses on that hole.
     const playerNet = (pid: string, holeNum: number): number | null => {
@@ -788,7 +815,7 @@ export default function Home() {
       if (!hs || hs.score === null) return null;
       const hole = course.holes.find((h) => h.number === holeNum);
       if (!hole) return null;
-      return hs.score - nassauMatchStrokes(m, pid, players, hole.strokeIndex);
+      return netScore(hs.score, nassauMatchStrokes(m, pid, players, hole.strokeIndex));
     };
     const sumSide = (key: "teamANet" | "teamBNet", from: number, to: number) => {
       let total = 0;
@@ -803,6 +830,11 @@ export default function Home() {
       return any ? String(total) : "";
     };
     const cell = (v: number | null | undefined) => (v === null || v === undefined ? "" : String(v));
+    const scorecardMarker = (pid: string | undefined, holeNum: number) => {
+      const h = course.holes.find((x) => x.number === holeNum);
+      if (!pid || !h) return null;
+      return <StrokeMarker strokes={nassauMatchStrokes(m, pid, players, h.strokeIndex)} compact />;
+    };
     const winClass = "bg-green-100 text-green-800 font-bold rounded";
     const junkOn = !!trip.junkAllowed;
     const junkAmt = trip.junkAmount || 0;
@@ -860,6 +892,7 @@ export default function Home() {
                       <span className={"inline-block min-w-[1.5rem] px-0.5 py-0.5 " + (r?.winner === "A" ? winClass : "")}>
                         {cell(r?.teamANet)}
                       </span>
+                      {!showPlayerRows && scorecardMarker(sideAIds[0], h)}
                     </td>
                   );
                 })}
@@ -873,7 +906,10 @@ export default function Home() {
                       {players.find((p) => p.id === pid)?.name ?? ""}
                     </td>
                     {holes.map((h) => (
-                      <td key={h} className={"px-0.5 py-0.5 text-center" + (h === highlightHole ? " bg-amber-50" : "")}>{cell(playerNet(pid, h))}</td>
+                      <td key={h} className={"px-0.5 py-0.5 text-center" + (h === highlightHole ? " bg-amber-50" : "")}>
+                        {cell(playerNet(pid, h))}
+                        {scorecardMarker(pid, h)}
+                      </td>
                     ))}
                     <td></td>
                     {junkOn && from === 10 && <td></td>}
@@ -888,6 +924,7 @@ export default function Home() {
                       <span className={"inline-block min-w-[1.5rem] px-0.5 py-0.5 " + (r?.winner === "B" ? winClass : "")}>
                         {cell(r?.teamBNet)}
                       </span>
+                      {!showPlayerRows && scorecardMarker(sideBIds[0], h)}
                     </td>
                   );
                 })}
@@ -901,7 +938,10 @@ export default function Home() {
                       {players.find((p) => p.id === pid)?.name ?? ""}
                     </td>
                     {holes.map((h) => (
-                      <td key={h} className={"px-0.5 py-0.5 text-center" + (h === highlightHole ? " bg-amber-50" : "")}>{cell(playerNet(pid, h))}</td>
+                      <td key={h} className={"px-0.5 py-0.5 text-center" + (h === highlightHole ? " bg-amber-50" : "")}>
+                        {cell(playerNet(pid, h))}
+                        {scorecardMarker(pid, h)}
+                      </td>
                     ))}
                     <td></td>
                     {junkOn && from === 10 && <td></td>}
@@ -959,7 +999,9 @@ export default function Home() {
 
     return (
       <div className="mt-3 pt-3 border-t space-y-2">
-        <div className="text-xs text-slate-500">Net scores. The winning score on each hole is highlighted; halved holes are not.</div>
+        <div className="text-xs text-slate-500">Net scores. The winning score on each hole is highlighted; halved holes are not.{" "}
+        <span className="text-green-700">*</span> = receives a stroke.{" "}
+        <span className="text-red-600 font-semibold">+1</span> = plus handicap gives a stroke (adds 1 to the net score).</div>
         {nine(1, 9, "OUT", result.front)}
         {nine(10, 18, "IN", result.back)}
         {junkOn && (
@@ -2020,7 +2062,7 @@ export default function Home() {
                     <div key={p.id} className="px-4 py-2 text-sm flex items-center justify-between gap-2">
                       <div className="min-w-0">
                         <span className="font-medium">{p.name}</span>{" "}
-                        <span className="text-slate-400">· CH {p.courseHandicap}</span>
+                        <span className="text-slate-400">· CH {formatHandicap(p.courseHandicap)}</span>
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
                         <button
@@ -2061,13 +2103,16 @@ export default function Home() {
             <div>
               <label className="block text-sm font-medium text-slate-700 mb-1">Handicap Index</label>
               <input
-                type="number"
-                step="0.1"
+                type="text"
+                inputMode="text"
+                autoComplete="off"
+                aria-label="Handicap Index"
                 value={joinIndex}
                 onChange={(e) => setJoinIndex(e.target.value)}
-                placeholder="12.4"
+                placeholder="12.4 or +2"
                 className="w-full border border-slate-300 rounded-lg px-3 py-3 text-base"
               />
+              <p className="mt-1 text-xs text-slate-500">For a plus handicap, enter +2 or +2.4.</p>
             </div>
             <div>
               <label className="block text-sm font-medium text-slate-700 mb-2">Tee</label>
@@ -2208,7 +2253,7 @@ export default function Home() {
                   <div className="flex justify-between items-center mb-1 gap-2">
                     <span className="font-medium">{p.name}</span>
                     <span className="text-sm text-slate-500">
-                      CH {p.courseHandicap} · {p.transport === "walking" ? "Walking" : "Riding"}
+                      CH {formatHandicap(p.courseHandicap)} · {p.transport === "walking" ? "Walking" : "Riding"}
                     </span>
                   </div>
                   <select
@@ -2543,6 +2588,17 @@ export default function Home() {
                         }))
                     : [];
                 const distinctStrokes = Array.from(new Set(matchStrokes.map((x) => x.strokes)));
+                const selected = currentTrip.selectedGames || ["stableford", "skins"];
+                const individualGames = [
+                  ...(selected.includes("stableford") ? ["Stableford"] : []),
+                  ...(selected.includes("skins") ? ["Skins"] : []),
+                ];
+                const individualStrokes =
+                  individualGames.length > 0 && player.courseHandicap !== undefined
+                    ? strokesOnHole(player.courseHandicap, hole.strokeIndex)
+                    : 0;
+                const showIndividualStrokes =
+                  individualStrokes !== 0 && !(distinctStrokes.length === 1 && distinctStrokes[0] === individualStrokes);
 
                 return (
                   <div
@@ -2552,17 +2608,20 @@ export default function Home() {
                     <div className="flex justify-between items-center mb-3">
                       <span className="font-semibold">
                         {player.name}
-                        {distinctStrokes.length === 1 && distinctStrokes[0] > 0 && (
-                          <span className="text-green-700 ml-1">{"*".repeat(distinctStrokes[0])}</span>
-                        )}
-                        {distinctStrokes.length === 1 && distinctStrokes[0] < 0 && (
-                          <span className="text-red-600 ml-1 text-xs">(gives {-distinctStrokes[0]})</span>
-                        )}
+                        {distinctStrokes.length === 1 && <StrokeMarker strokes={distinctStrokes[0]} />}
                       </span>
                       <span className="text-xs text-slate-500">
-                        CH {player.courseHandicap}
+                        CH {formatHandicap(player.courseHandicap)}
                       </span>
                     </div>
+                    {showIndividualStrokes && (
+                      <div className="text-xs text-slate-500 -mt-1 mb-2">
+                        {individualGames.join(" / ")} (full handicap):{" "}
+                        {individualStrokes < 0
+                          ? <span className="text-red-600 font-semibold">gives {-individualStrokes} {individualStrokes === -1 ? "stroke" : "strokes"}, adds {-individualStrokes} to net score</span>
+                          : <span className="text-green-700">receives {individualStrokes} {individualStrokes === 1 ? "stroke" : "strokes"}</span>}
+                      </div>
+                    )}
                     {distinctStrokes.length > 1 && (
                       <div className="text-xs text-slate-500 -mt-1 mb-2 space-y-0.5">
                         {matchStrokes.map(({ match, strokes }) => (
@@ -2576,7 +2635,7 @@ export default function Home() {
                             {strokes > 0
                               ? strokes + (strokes === 1 ? " stroke" : " strokes")
                               : strokes < 0
-                                ? "gives " + -strokes
+                                ? <span className="text-red-600 font-semibold">gives {-strokes}</span>
                                 : "no stroke"}
                             {match.handicapMode === "full" ? " (full handicaps)" : ""}
                           </div>
