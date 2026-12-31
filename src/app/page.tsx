@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 import RegistrationForm from "./registration-form";
+import BuddyPicker from "./buddy-picker";
+import WeeklyGames from "./weekly-games";
 import { Trip, Screen, ScoreGroup } from "@/types";
 import { FOREST_CREEK_NORTH, COURSES, getCourseById, getDefaultTeeId } from "@/lib/course-data";
 import {
@@ -23,6 +25,16 @@ import {
   attachSavedProfile,
 } from "@/lib/store";
 import { findProfilePlayer, loadSavedProfile, normalizePlayerName, type DeviceProfile } from "@/lib/registration";
+import {
+  listRegisteredPlayers,
+  listRecurringGames,
+  rememberPlayerHandicap,
+  syncDeviceProfileToDirectory,
+  type RegisteredPlayer,
+  type RecurringGame,
+} from "@/lib/directory";
+import { ensureRecurringGames } from "@/lib/recurring";
+import { attachPlayerRegistration } from "@/lib/store";
 import { isGameCompleted } from "@/lib/game-status";
 import { isSupabaseConfigured } from "@/lib/supabase";
 import { netScore } from "@/lib/handicaps";
@@ -147,8 +159,29 @@ export default function Home() {
   const [mSideA, setMSideA] = useState<string[]>([]);
   const [mSideB, setMSideB] = useState<string[]>([]);
 
+  const [directory, setDirectory] = useState<RegisteredPlayer[]>([]);
+  const [weeklyGames, setWeeklyGames] = useState<RecurringGame[]>([]);
+  const [pendingBuddy, setPendingBuddy] = useState<RegisteredPlayer | null>(null);
+
+  const refreshDirectory = async () => {
+    setDirectory(await listRegisteredPlayers());
+    setWeeklyGames(await listRecurringGames());
+  };
+
   useEffect(() => {
-    loadTrips().then(setTrips);
+    let cancelled = false;
+    (async () => {
+      await syncDeviceProfileToDirectory();
+      await ensureRecurringGames();
+      if (cancelled) return;
+      setDeviceProfile(loadSavedProfile());
+      await refreshDirectory();
+      const list = await loadTrips();
+      if (!cancelled) setTrips(list);
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {
@@ -314,6 +347,15 @@ export default function Home() {
       if (saved && normalizePlayerName(saved.fullName) === normalizePlayerName(player.name)) {
         await syncDeviceProfile(currentTripId, { playerId: player.id, setIdentity: true });
       }
+      const buddy = pendingBuddy && normalizePlayerName(pendingBuddy.fullName) === normalizePlayerName(player.name)
+        ? pendingBuddy
+        : null;
+      if (buddy) {
+        await attachPlayerRegistration(currentTripId, player.id, buddy.ghin, buddy.email);
+        setPendingBuddy(null);
+      }
+      await rememberPlayerHandicap(player.name, buddy?.ghin || (saved && normalizePlayerName(saved.fullName) === normalizePlayerName(player.name) ? saved.ghin : undefined), idx, joinTransport);
+      void refreshDirectory();
       setJoinName("");
       setJoinIndex("");
       setJoinTee("long");
@@ -351,6 +393,8 @@ export default function Home() {
       transport: editPlayerTransport,
     });
     if (!ok) return alert("Could not save the player. Please try again.");
+    const edited = currentTrip?.players.find((pl) => pl.id === editingPlayerId);
+    if (edited) await rememberPlayerHandicap(editPlayerName.trim() || edited.name, edited.ghin, idx, editPlayerTransport);
     setEditingPlayerId(null);
     await refreshTrips();
     void syncDeviceProfile(currentTripId);
@@ -1531,6 +1575,7 @@ export default function Home() {
         onSaved={(profile) => {
           setDeviceProfile(profile);
           setRegistrationOpen(false);
+          void refreshDirectory();
           setScreen("home");
           // Update current and upcoming games where this player already exists.
           void (async () => {
@@ -1804,6 +1849,16 @@ export default function Home() {
               Create Game
             </button>
           </div>
+
+          <WeeklyGames
+            games={weeklyGames}
+            directory={directory}
+            onChanged={async () => {
+              await ensureRecurringGames();
+              await refreshDirectory();
+              await refreshTrips();
+            }}
+          />
 
           {/* Existing Games */}
           {trips.length > 0 && (
@@ -2246,9 +2301,50 @@ export default function Home() {
             </div>
           )}
 
+          <BuddyPicker
+            directory={directory}
+            alreadyNames={currentTrip.players.map((p) => p.name)}
+            onAdd={async (buddy) => {
+              if (currentTrip.players.some((p) => normalizePlayerName(p.name) === normalizePlayerName(buddy.fullName))) return;
+              if (typeof buddy.handicapIndex !== "number") {
+                setPendingBuddy(buddy);
+                setJoinName(buddy.fullName);
+                setJoinIndex("");
+                if (buddy.transport) setJoinTransport(buddy.transport);
+                return;
+              }
+              const joinCourse = getCourseById(currentTrip.courseId || "") || FOREST_CREEK_NORTH;
+              const teeId = joinCourse.tees.some((t) => t.id === currentTrip.selectedTeeId)
+                ? currentTrip.selectedTeeId
+                : joinCourse.tees[0].id;
+              const player = await addPlayerToTrip(
+                currentTrip.id,
+                buddy.fullName,
+                buddy.handicapIndex,
+                teeId,
+                buddy.transport || "riding"
+              );
+              if (player) {
+                await attachPlayerRegistration(currentTrip.id, player.id, buddy.ghin, buddy.email);
+                const saved = loadSavedProfile();
+                if (saved && normalizePlayerName(saved.fullName) === normalizePlayerName(player.name)) {
+                  await syncDeviceProfile(currentTrip.id, { playerId: player.id, setIdentity: true });
+                }
+                await refreshTrips();
+                const updated = await getTrip(currentTrip.id);
+                if (updated) setCurrentTrip(updated);
+              }
+            }}
+          />
+
           {/* Add player form */}
           <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-4">
             <h2 className="font-semibold text-slate-700">Add a Player</h2>
+            {pendingBuddy && (
+              <p className="text-sm text-slate-600">
+                {pendingBuddy.fullName} is registered, but no handicap is saved yet. Enter their Handicap Index, then tap Add Player. GHIN {pendingBuddy.ghin} will be saved with them.
+              </p>
+            )}
             {deviceProfile && !findProfilePlayer(currentTrip.players, deviceProfile, currentTrip.id) && (
               <button
                 type="button"

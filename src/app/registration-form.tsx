@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { loadSavedProfile, saveDeviceProfile, validateRegistration, type DeviceProfile } from "@/lib/registration";
+import { syncDeviceProfileToDirectory } from "@/lib/directory";
 
 interface Props {
   onCancel: () => void;
@@ -18,17 +19,22 @@ export default function RegistrationForm({ onCancel, onSaved }: Props) {
   const [email, setEmail] = useState(existing?.email || "");
   const [readOnly, setReadOnly] = useState(!!existing);
   const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
 
-  const submit = (e: React.FormEvent) => {
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
     const invalid = validateRegistration({ fullName, ghin, email });
     if (invalid) return setError(invalid);
+    setSaving(true);
     try {
       saveDeviceProfile({ ...existing, fullName, ghin, email });
+      await syncDeviceProfileToDirectory();
       onSaved(loadSavedProfile() as DeviceProfile);
     } catch {
       setError("Could not save your information on this device. Please try again.");
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -75,8 +81,8 @@ export default function RegistrationForm({ onCancel, onSaved }: Props) {
               <p className="mt-1 text-xs text-slate-500">Your email is only shown on your profile.</p>
             </div>
             {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
-            <button type="submit" className="w-full bg-green-700 text-white font-semibold py-3 rounded-lg">
-              {existing ? "Save Changes" : "Register"}
+            <button type="submit" disabled={saving} className="w-full bg-green-700 text-white font-semibold py-3 rounded-lg disabled:opacity-50">
+              {saving ? "Saving..." : existing ? "Save Changes" : "Register"}
             </button>
           </form>
         )}
