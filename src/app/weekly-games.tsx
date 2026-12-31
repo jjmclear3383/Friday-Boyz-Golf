@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import type { Trip } from "@/types";
+import branding from "@/lib/branding.json";
 import { formatHandicap, parseHandicap } from "@/lib/handicaps";
 import { normalizePlayerName } from "@/lib/registration";
 import { PotInputs, moneyFieldsForGames } from "./pot-inputs";
@@ -146,10 +147,10 @@ export default function WeeklyGames({
     if (!code) return;
     const link = window.location.origin + "/?code=" + encodeURIComponent(code);
     const text = "Join " + g.name + " on " + trip.startDate + (g.teeTime ? " at " + g.teeTime : "")
-      + ". Sign-up code: " + code + ". This code is only for this week's game.";
+      + ". Sign-up code: " + code + ". This code is only for this week's game. Sign up in " + branding.name + ".";
     try {
       if (navigator.share) {
-        await navigator.share({ title: g.name, text, url: link });
+        await navigator.share({ title: branding.name + ": " + g.name, text, url: link });
         return;
       }
       await navigator.clipboard.writeText(text + " " + link);
@@ -216,7 +217,7 @@ export default function WeeklyGames({
       <div className="flex items-center justify-between gap-2">
         <h2 className="text-sm font-semibold text-slate-500 uppercase tracking-wide">Weekly games</h2>
         {editing === null && (
-          <button type="button" onClick={startNew} className="text-sm text-green-700 font-medium">
+          <button type="button" onClick={startNew} className="text-sm text-brand-700 font-medium">
             + Weekly game
           </button>
         )}
@@ -242,7 +243,7 @@ export default function WeeklyGames({
                 </div>
               </div>
               <div className="flex gap-2 shrink-0">
-                <button type="button" onClick={() => startEdit(g)} className="text-sm text-green-700 font-medium">Edit</button>
+                <button type="button" onClick={() => startEdit(g)} className="text-sm text-brand-700 font-medium">Edit</button>
                 <button
                   type="button"
                   onClick={async () => {
@@ -256,18 +257,18 @@ export default function WeeklyGames({
               </div>
             </div>
             {week?.inviteCode ? (
-              <div className="mt-2 bg-green-50 border border-green-200 rounded-lg p-3 space-y-2">
-                <div className="text-xs text-green-800">Sign-up code for {week.startDate}</div>
-                <div className="font-mono text-2xl font-bold tracking-widest text-green-900" data-testid="weekly-signup-code">{week.inviteCode}</div>
-                <p className="text-xs text-green-800">This code is only for this week. A new code is created for next week.</p>
+              <div className="mt-2 bg-brand-50 border border-brand-200 rounded-lg p-3 space-y-2">
+                <div className="text-xs text-brand-800">Sign-up code for {week.startDate}</div>
+                <div className="font-mono text-2xl font-bold tracking-widest text-brand-900" data-testid="weekly-signup-code">{week.inviteCode}</div>
+                <p className="text-xs text-brand-800">This code is only for this week. A new code is created for next week.</p>
                 <div className="grid grid-cols-2 gap-2">
-                  <button type="button" onClick={() => shareCode(g, week)} className="bg-green-700 text-white rounded-lg py-2 text-sm font-semibold">Share invite</button>
-                  <button type="button" onClick={() => copyCode(g, week)} className="bg-white border border-green-700 text-green-700 rounded-lg py-2 text-sm font-semibold">Copy code</button>
+                  <button type="button" onClick={() => shareCode(g, week)} className="bg-brand-700 text-white rounded-lg py-2 text-sm font-semibold">Share invite</button>
+                  <button type="button" onClick={() => copyCode(g, week)} className="bg-white border border-brand-700 text-brand-700 rounded-lg py-2 text-sm font-semibold">Copy code</button>
                 </div>
-                {shareNotice?.id === g.id && <p role="status" className="text-xs text-green-800">{shareNotice.text}</p>}
+                {shareNotice?.id === g.id && <p role="status" className="text-xs text-brand-800">{shareNotice.text}</p>}
                 <div className="flex items-center justify-between gap-2 pt-1">
                   <span className="text-xs text-slate-600">{week.players.length} {week.players.length === 1 ? "player" : "players"} this week</span>
-                  <button type="button" onClick={() => onManageWeek(week.id)} className="text-sm text-green-700 font-medium underline">Edit this week&apos;s players</button>
+                  <button type="button" onClick={() => onManageWeek(week.id)} className="text-sm text-brand-700 font-medium underline">Edit this week&apos;s players</button>
                 </div>
               </div>
             ) : g.active ? (
@@ -341,7 +342,7 @@ export default function WeeklyGames({
                     type="checkbox"
                     checked={playerIds.includes(p.id)}
                     onChange={() => setPlayerIds((prev) => prev.includes(p.id) ? prev.filter((id) => id !== p.id) : [...prev, p.id])}
-                    className="accent-green-700"
+                    className="accent-brand-700"
                   />
                   <span>{p.fullName}</span>
                   <span className="text-xs text-slate-400">GHIN {p.ghin}</span>
@@ -381,7 +382,7 @@ export default function WeeklyGames({
                 <option value="riding">Riding</option>
                 <option value="walking">Walking</option>
               </select>
-              <button type="button" onClick={addGuest} className="w-full border border-green-700 text-green-700 bg-white rounded-lg py-2 text-sm font-medium">+ Add guest</button>
+              <button type="button" onClick={addGuest} className="w-full border border-brand-700 text-brand-700 bg-white rounded-lg py-2 text-sm font-medium">+ Add guest</button>
             </div>
           </div>
           <div>
@@ -395,7 +396,7 @@ export default function WeeklyGames({
                     ...prev,
                     selectedGames: prev.selectedGames.includes(g) ? prev.selectedGames.filter((x) => x !== g) : [...prev.selectedGames, g],
                   }))}
-                  className="accent-green-700"
+                  className="accent-brand-700"
                 />
                 <span className="capitalize">{g === "nassau" ? "Nassau" : g}</span>
               </label>
@@ -410,7 +411,7 @@ export default function WeeklyGames({
           {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
           <div className="grid grid-cols-2 gap-2">
             <button type="button" onClick={() => setEditing(null)} className="border border-slate-300 rounded-lg py-2 text-sm">Cancel</button>
-            <button type="button" onClick={save} disabled={saving} className="bg-green-700 disabled:opacity-50 text-white rounded-lg py-2 text-sm font-semibold">Save weekly game</button>
+            <button type="button" onClick={save} disabled={saving} className="bg-brand-700 disabled:opacity-50 text-white rounded-lg py-2 text-sm font-semibold">Save weekly game</button>
           </div>
         </div>
       )}

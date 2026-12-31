@@ -1,4 +1,4 @@
-# Friday Boyz Golf
+# Press
 
 Mobile-friendly golf trip app for Stableford + Skins + Nassau.
 
@@ -80,3 +80,12 @@ Players open the site → enter the **invite code** from the organizer → Sign 
 - Until Supabase is configured, the app runs in local mode (amber notice on home)
 - After setup, all trips/players/scores are shared in the cloud
 - No logins required — anyone with the invite code can join (fine for a buddy group)
+
+---
+
+## App name and home-screen app
+
+The app name, short name, description, icon monogram, and colors are in `src/lib/branding.json`.
+After changing them, run `npm run generate:branding` to regenerate the icons, favicon, and iPhone launch images.
+Set `iconMonogram` to an empty string for a golf flag and ball without letters.
+Keep the existing `friday-boyz-golf-*` browser storage keys so saved player data remains available.

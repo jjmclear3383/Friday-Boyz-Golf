@@ -68,7 +68,7 @@ export default function BuddyPicker({
                 type="button"
                 aria-label={fav ? "Remove " + p.fullName + " from my buddies" : "Add " + p.fullName + " to my buddies"}
                 onClick={() => toggleBuddy(p.id)}
-                className={"text-lg leading-none " + (fav ? "text-amber-500" : "text-slate-300")}
+                className={"text-lg leading-none " + (fav ? "text-brand-600" : "text-slate-300")}
               >
                 {fav ? "★" : "☆"}
               </button>

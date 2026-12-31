@@ -35,8 +35,8 @@ export default function InviteSignup({
   onRetry: (code: string) => void;
 }) {
   return (
-    <div className="min-h-screen flex flex-col max-w-md mx-auto bg-slate-50">
-      <div className="bg-green-800 text-white px-6 py-5 text-center">
+    <div className="min-h-screen flex flex-col max-w-md mx-auto bg-white">
+      <div className="bg-brand-800 text-white px-6 py-5 text-center">
         <h1 className="text-xl font-bold">{view.kind === "confirmed" ? "Registration confirmation" : "Join weekly game"}</h1>
       </div>
       <div className="flex-1 p-4 space-y-4">
@@ -45,7 +45,7 @@ export default function InviteSignup({
           <div className="bg-white border border-red-200 rounded-xl p-4 space-y-4">
             <p role="alert" className="text-red-700">{view.message}</p>
             {view.retryCode && (
-              <button type="button" onClick={() => onRetry(view.retryCode!)} className="w-full bg-green-700 text-white rounded-lg py-3 font-semibold">
+              <button type="button" onClick={() => onRetry(view.retryCode!)} className="w-full bg-brand-700 text-white rounded-lg py-3 font-semibold">
                 Try again
               </button>
             )}
@@ -62,12 +62,12 @@ export default function InviteSignup({
         )}
         {view.kind === "confirmed" && (
           <div className="space-y-4">
-            <div role="status" className="bg-green-50 border border-green-200 rounded-xl p-4 space-y-3">
-              <h2 className="text-lg font-bold text-green-900">
+            <div role="status" className="bg-brand-50 border border-brand-200 rounded-xl p-4 space-y-3">
+              <h2 className="text-lg font-bold text-brand-900">
                 {view.already ? "You're already signed up" : "Registration confirmed"}
               </h2>
-              <p className="text-green-900">{confirmationMessage(view.context)}</p>
-              <div className="text-sm text-green-800">
+              <p className="text-brand-900">{confirmationMessage(view.context)}</p>
+              <div className="text-sm text-brand-800">
                 <div className="font-semibold break-words">{view.player.name}</div>
                 <div>Handicap Index: {formatHandicap(view.player.handicapIndex)}</div>
               </div>
@@ -84,7 +84,7 @@ export default function InviteSignup({
                 <p className="text-sm text-slate-500">No other players have signed up yet.</p>
               )}
             </div>
-            <button type="button" onClick={() => onGoToGame(view.context.trip.id, view.player.id)} className="w-full bg-green-700 text-white font-semibold py-3 rounded-xl">
+            <button type="button" onClick={() => onGoToGame(view.context.trip.id, view.player.id)} className="w-full bg-brand-700 text-white font-semibold py-3 rounded-xl">
               Go to game
             </button>
             <button type="button" onClick={onHome} className="w-full text-slate-600 py-2 text-sm">Back to home</button>
@@ -172,15 +172,15 @@ function SignupForm({
         <legend className="block text-sm font-medium text-slate-700 mb-2">Walking or Riding?</legend>
         <div className="grid grid-cols-2 gap-3">
           {(["walking", "riding"] as const).map((t) => (
-            <label key={t} className={"flex items-center justify-center gap-2 border rounded-lg px-3 py-2 " + (draft.transport === t ? "border-green-600 bg-green-50" : "border-slate-200")}>
-              <input type="radio" name="invite-transport" checked={draft.transport === t} onChange={() => setDraft({ ...draft, transport: t })} className="accent-green-700" />
+            <label key={t} className={"flex items-center justify-center gap-2 border rounded-lg px-3 py-2 " + (draft.transport === t ? "border-brand-600 bg-brand-50" : "border-slate-200")}>
+              <input type="radio" name="invite-transport" checked={draft.transport === t} onChange={() => setDraft({ ...draft, transport: t })} className="accent-brand-700" />
               <span className="text-sm capitalize">{t}</span>
             </label>
           ))}
         </div>
       </fieldset>
       {errors.form && <p role="alert" className="text-sm text-red-600">{errors.form}</p>}
-      <button type="submit" disabled={saving} className="w-full bg-green-700 text-white font-semibold py-3 rounded-xl disabled:opacity-50">
+      <button type="submit" disabled={saving} className="w-full bg-brand-700 text-white font-semibold py-3 rounded-xl disabled:opacity-50">
         {saving ? "Adding..." : "Add Player"}
       </button>
       <button type="button" disabled={saving} onClick={onHome} className="w-full text-slate-600 py-2 text-sm">Back to home</button>

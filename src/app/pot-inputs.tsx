@@ -117,7 +117,7 @@ export function GamePotSettings({
             {!editing && (
               <button
                 type="button"
-                className="text-sm text-green-700 font-medium"
+                className="text-sm text-brand-700 font-medium"
                 onClick={() => {
                   setDraft(draftFromSource(trip));
                   setError("");
@@ -148,7 +148,7 @@ export function GamePotSettings({
             <button type="button" disabled={saving} onClick={() => setEditing(false)} className="border border-slate-300 bg-white rounded-lg py-2 text-sm text-slate-700">
               Cancel
             </button>
-            <button type="button" disabled={saving} onClick={save} className="bg-green-700 text-white rounded-lg py-2 text-sm font-semibold">
+            <button type="button" disabled={saving} onClick={save} className="bg-brand-700 text-white rounded-lg py-2 text-sm font-semibold">
               {saving ? "Saving..." : "Save buy-ins"}
             </button>
           </div>
