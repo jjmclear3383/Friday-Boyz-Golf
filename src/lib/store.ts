@@ -4,6 +4,11 @@ import { Trip, Player, PlayerRound, Team, NassauMatch, ScoreGroup } from "@/type
 import { FOREST_CREEK_NORTH, getCourseById } from "./course-data";
 import { calculateCourseHandicap, generateInviteCode, normalizeNassauMatches, normalizeScoreGroups } from "./calculations";
 import { supabase, isSupabaseConfigured } from "./supabase";
+import {
+  isRegistrationEntry, readRegistrations, registrationEntries,
+  normalizePlayerName, validateRegistration,
+  type RegistrationMap, type RegistrationProfile,
+} from "./registration";
 
 const STORAGE_KEY = "friday-boyz-golf-trips";
 
@@ -13,19 +18,27 @@ const STORAGE_KEY = "friday-boyz-golf-trips";
 // and put back on every write of teams.
 export const SCORE_GROUPS_MARKER = "__score_groups__";
 
-type StoredTeamEntry = Team & { scoreGroups?: unknown };
+type StoredTeamEntry = Team & { scoreGroups?: unknown; registrations?: RegistrationMap };
 
 export function splitTeamsAndGroups(raw: unknown): { teams: Team[]; scoreGroups: ScoreGroup[] } {
   const list: StoredTeamEntry[] = Array.isArray(raw) ? raw : [];
   const marker = list.find((t) => t && t.id === SCORE_GROUPS_MARKER);
-  const teams = list.filter((t) => t && t.id !== SCORE_GROUPS_MARKER);
+  const teams = list.filter((t) => t && t.id !== SCORE_GROUPS_MARKER && !isRegistrationEntry(t));
   return { teams, scoreGroups: normalizeScoreGroups(marker?.scoreGroups) };
 }
 
-export function joinTeamsAndGroups(teams: Team[] = [], scoreGroups: ScoreGroup[] = []): StoredTeamEntry[] {
-  const real = (teams || []).filter((t) => t && t.id !== SCORE_GROUPS_MARKER);
-  if (!scoreGroups || scoreGroups.length === 0) return real;
-  return [...real, { id: SCORE_GROUPS_MARKER, name: SCORE_GROUPS_MARKER, playerIds: [], scoreGroups }];
+export function joinTeamsAndGroups(
+  teams: Team[] = [],
+  scoreGroups: ScoreGroup[] = [],
+  registrations: RegistrationMap = {}
+): StoredTeamEntry[] {
+  const real = (teams || []).filter((t) => t && t.id !== SCORE_GROUPS_MARKER && !isRegistrationEntry(t));
+  const result: StoredTeamEntry[] = [...real];
+  if (scoreGroups && scoreGroups.length > 0) {
+    result.push({ id: SCORE_GROUPS_MARKER, name: SCORE_GROUPS_MARKER, playerIds: [], scoreGroups });
+  }
+  result.push(...registrationEntries(registrations));
+  return result;
 }
 
 // ---------- helpers ----------
@@ -54,7 +67,10 @@ function mapTripRow(row: any, players: Player[] = [], rounds: PlayerRound[] = []
     junkAllowed: row.junk_allowed || false,
     junkAmount: Number(row.junk_amount) || 0,
     inviteCode: row.invite_code,
-    players,
+    players: players.map((p) => {
+      const reg = readRegistrations(row.teams)[p.id];
+      return reg ? { ...p, ghin: reg.ghin, registered: true } : p;
+    }),
     rounds,
     teams: splitTeamsAndGroups(row.teams).teams,
     nassauMatches: normalizeNassauMatches(row.nassau_matches, splitTeamsAndGroups(row.teams).teams),
@@ -83,7 +99,7 @@ export function loadTripsLocal(): Trip[] {
     const parsed = raw ? JSON.parse(raw) : [];
     if (!Array.isArray(parsed)) return [];
     // Convert older Nassau matches (team-based) to the current shape on read.
-    return parsed.map((t: Trip) => {
+    return parsed.map((t: Trip & { registrations?: RegistrationMap }) => {
       const split = splitTeamsAndGroups(t.teams || []);
       return {
         ...t,
@@ -505,8 +521,9 @@ export async function saveTeams(tripId: string, teams: Team[]) {
   }
   // Keep the stored score-entry groups, which live in the same column.
   const { data: row } = await supabase.from("trips").select("teams").eq("id", tripId).single();
-  const groups = splitTeamsAndGroups(row?.teams).scoreGroups;
-  await supabase.from("trips").update({ teams: joinTeamsAndGroups(teams, groups) }).eq("id", tripId);
+  if (!row) return;
+  const groups = splitTeamsAndGroups(row.teams).scoreGroups;
+  await supabase.from("trips").update({ teams: joinTeamsAndGroups(teams, groups, readRegistrations(row.teams)) }).eq("id", tripId);
 }
 
 export async function saveScoreGroups(tripId: string, scoreGroups: ScoreGroup[]): Promise<boolean> {
@@ -526,7 +543,7 @@ export async function saveScoreGroups(tripId: string, scoreGroups: ScoreGroup[])
   const teams = splitTeamsAndGroups(row.teams).teams;
   const { error } = await supabase
     .from("trips")
-    .update({ teams: joinTeamsAndGroups(teams, scoreGroups) })
+    .update({ teams: joinTeamsAndGroups(teams, scoreGroups, readRegistrations(row.teams)) })
     .eq("id", tripId);
   if (error) {
     console.error("saveScoreGroups", error);
@@ -657,6 +674,11 @@ export async function removePlayerFromTrip(tripId: string, playerId: string): Pr
     trip.players = (trip.players || []).filter((p) => p.id !== playerId);
     // Drop the player's scores (their round) as well.
     trip.rounds = (trip.rounds || []).filter((r) => r.playerId !== playerId);
+    const local = trip as LocalTrip;
+    if (local.registrations) {
+      local.registrations = { ...local.registrations };
+      delete local.registrations[playerId];
+    }
     const pruned = prunePlayerFromNassau(trip.teams || [], trip.nassauMatches || [], playerId);
     if (pruned.changed) {
       trip.teams = pruned.teams;
@@ -705,11 +727,14 @@ export async function removePlayerFromTrip(tripId: string, playerId: string): Pr
     }));
     const groupsChanged = JSON.stringify(nextGroups) !== JSON.stringify(storedGroups);
     const pruned = prunePlayerFromNassau(row.teams || [], row.nassau_matches || [], playerId);
-    if (pruned.changed || groupsChanged) {
+    const registrations = readRegistrations(row.teams);
+    const hadRegistration = !!registrations[playerId];
+    delete registrations[playerId];
+    if (pruned.changed || groupsChanged || hadRegistration) {
       const { error: tripError } = await supabase
         .from("trips")
         .update({
-          teams: joinTeamsAndGroups(pruned.changed ? pruned.teams : splitTeamsAndGroups(row.teams).teams, nextGroups),
+          teams: joinTeamsAndGroups(pruned.changed ? pruned.teams : splitTeamsAndGroups(row.teams).teams, nextGroups, registrations),
           nassau_matches: pruned.matches,
         })
         .eq("id", tripId);
@@ -717,4 +742,151 @@ export async function removePlayerFromTrip(tripId: string, playerId: string): Pr
     }
   }
   return true;
+}
+
+// ---------- player registration ----------
+// The live players table has no profile columns. Keep GHIN and email in a hidden
+// entry of the existing trips.teams jsonb, keyed by player id. Emails are never
+// attached to the general Player objects used by the rest of the UI.
+type LocalTrip = Trip & { registrations?: RegistrationMap };
+
+export interface RegisterPlayerInput extends RegistrationProfile {
+  playerId?: string;
+  editing?: boolean;
+  handicapIndex?: number;
+  teeId?: string;
+  transport?: "walking" | "riding";
+}
+
+export async function getPlayerRegistration(tripId: string, playerId: string): Promise<RegistrationProfile | null> {
+  let registrations: RegistrationMap;
+  let name: string;
+  if (!isSupabaseConfigured) {
+    const trip = loadTripsLocal().find((t) => t.id === tripId) as LocalTrip | undefined;
+    const player = trip?.players.find((p) => p.id === playerId);
+    if (!trip || !player) return null;
+    registrations = trip.registrations || {};
+    name = player.name;
+  } else {
+    const [tripResult, playerResult] = await Promise.all([
+      supabase.from("trips").select("teams").eq("id", tripId).single(),
+      supabase.from("players").select("name").eq("trip_id", tripId).eq("id", playerId).single(),
+    ]);
+    if (tripResult.error || playerResult.error || !tripResult.data || !playerResult.data) {
+      throw new Error("Could not load your profile. Please try again.");
+    }
+    registrations = readRegistrations(tripResult.data.teams);
+    name = playerResult.data.name;
+  }
+  const reg = registrations[playerId];
+  return reg ? { fullName: name, ghin: reg.ghin, email: reg.email } : null;
+}
+
+export async function registerPlayer(
+  tripId: string,
+  input: RegisterPlayerInput
+): Promise<{ ok: true; playerId: string } | { ok: false; error: string }> {
+  const fullName = input.fullName.trim().replace(/\s+/g, " ");
+  const ghin = input.ghin.trim();
+  const email = input.email.trim();
+  const invalid = validateRegistration({ fullName, ghin, email });
+  if (invalid) return { ok: false, error: invalid };
+
+  const trip = await getTrip(tripId);
+  if (!trip) return { ok: false, error: "Could not load this game. Please try again." };
+
+  let playerId = input.playerId;
+  if (playerId && !trip.players.some((p) => p.id === playerId)) {
+    return { ok: false, error: "That player is no longer in this game." };
+  }
+  if (!playerId) {
+    const same = trip.players.find((p) => normalizePlayerName(p.name) === normalizePlayerName(fullName));
+    if (same) {
+      return { ok: false, error: same.name + " is already in this game. Choose that player under \"Who are you registering as?\"." };
+    }
+    if (input.handicapIndex === undefined || !Number.isFinite(input.handicapIndex)) {
+      return { ok: false, error: "Enter a valid Handicap Index." };
+    }
+  }
+
+  if (isSupabaseConfigured || playerId) {
+    const existing = playerId ? await getPlayerRegistration(tripId, playerId) : null;
+    if (existing && !input.editing) {
+      return { ok: false, error: "This player is already registered. Pick yourself, then open My Profile to edit your information." };
+    }
+  }
+
+  if (!isSupabaseConfigured) {
+    if (!playerId) {
+      const created = await addPlayerToTrip(tripId, fullName, input.handicapIndex!, input.teeId, input.transport || "riding");
+      if (!created) return { ok: false, error: "Could not add the player. Please try again." };
+      playerId = created.id;
+    }
+    const trips = loadTripsLocal() as LocalTrip[];
+    const local = trips.find((t) => t.id === tripId);
+    const player = local?.players.find((p) => p.id === playerId);
+    if (!local || !player || !playerId) return { ok: false, error: "Could not save your information." };
+    player.name = fullName;
+    player.ghin = ghin;
+    player.registered = true;
+    local.registrations = { ...(local.registrations || {}), [playerId]: { ghin, email } };
+    try {
+      saveTripsLocal(trips);
+    } catch {
+      return { ok: false, error: "Could not save your information on this device." };
+    }
+    return { ok: true, playerId };
+  }
+
+  let createdNew = false;
+  if (!playerId) {
+    const created = await addPlayerToTrip(tripId, fullName, input.handicapIndex!, input.teeId, input.transport || "riding");
+    if (!created) return { ok: false, error: "Could not add the player. Please try again." };
+    playerId = created.id;
+    createdNew = true;
+  }
+
+  const current = trip.players.find((p) => p.id === playerId);
+  const rename = !!current && current.name !== fullName;
+  if (rename) {
+    const { data: renamed, error: nameError } = await supabase
+      .from("players")
+      .update({ name: fullName })
+      .eq("trip_id", tripId)
+      .eq("id", playerId)
+      .select("id");
+    if (nameError || !renamed || renamed.length === 0) {
+      return { ok: false, error: "Could not update your name. Please try again." };
+    }
+  }
+
+  let saved = false;
+  let failure = "Could not save your information. Please try again.";
+  const { data: row, error } = await supabase.from("trips").select("teams").eq("id", tripId).single();
+  if (!error && row) {
+    const registrations = readRegistrations(row.teams);
+    if (registrations[playerId] && !input.editing) {
+      failure = "This player is already registered. Pick yourself, then open My Profile to edit your information.";
+    } else {
+      registrations[playerId] = { ghin, email };
+      const split = splitTeamsAndGroups(row.teams);
+      const { error: writeError } = await supabase
+        .from("trips")
+        .update({ teams: joinTeamsAndGroups(split.teams, split.scoreGroups, registrations) })
+        .eq("id", tripId);
+      if (writeError) console.error("registerPlayer", writeError.code);
+      else saved = true;
+    }
+  }
+
+  if (!saved) {
+    if (createdNew) {
+      await supabase.from("scores").delete().eq("trip_id", tripId).eq("player_id", playerId);
+      await supabase.from("players").delete().eq("trip_id", tripId).eq("id", playerId);
+    } else if (rename && current) {
+      await supabase.from("players").update({ name: current.name }).eq("trip_id", tripId).eq("id", playerId);
+    }
+    return { ok: false, error: failure };
+  }
+  return { ok: true, playerId };
 }
