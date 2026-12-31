@@ -42,10 +42,10 @@ export default function RegistrationForm({ onCancel, onSaved }: Props) {
   const unusualGhin = /^[0-9]+$/.test(gh) && (gh.length < 7 || gh.length > 8);
 
   return (
-    <div className="min-h-screen flex flex-col max-w-md mx-auto bg-slate-50">
+    <div className="min-h-screen flex flex-col max-w-md mx-auto bg-white">
       <div className="sticky top-0 z-10 bg-white border-b flex items-center justify-between px-4 py-3">
         <h1 className="text-lg font-bold text-slate-800">{existing ? "My Profile" : "Player Registration"}</h1>
-        <button type="button" onClick={onCancel} className="text-sm text-green-700 font-medium py-1">
+        <button type="button" onClick={onCancel} className="text-sm text-brand-700 font-medium py-1">
           {readOnly ? "Back" : "Cancel"}
         </button>
       </div>
@@ -57,7 +57,7 @@ export default function RegistrationForm({ onCancel, onSaved }: Props) {
               <div><dt className="text-slate-500">GHIN number</dt><dd className="font-medium text-slate-800">{ghin}</dd></div>
               <div><dt className="text-slate-500">Email</dt><dd className="font-medium text-slate-800 break-words">{email}</dd></div>
             </dl>
-            <button type="button" onClick={() => setReadOnly(false)} className="w-full bg-green-700 text-white font-semibold py-3 rounded-lg">
+            <button type="button" onClick={() => setReadOnly(false)} className="w-full bg-brand-700 text-white font-semibold py-3 rounded-lg">
               Edit Profile
             </button>
           </div>
@@ -81,7 +81,7 @@ export default function RegistrationForm({ onCancel, onSaved }: Props) {
               <p className="mt-1 text-xs text-slate-500">Your email is only shown on your profile.</p>
             </div>
             {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
-            <button type="submit" disabled={saving} className="w-full bg-green-700 text-white font-semibold py-3 rounded-lg disabled:opacity-50">
+            <button type="submit" disabled={saving} className="w-full bg-brand-700 text-white font-semibold py-3 rounded-lg disabled:opacity-50">
               {saving ? "Saving..." : existing ? "Save Changes" : "Register"}
             </button>
           </form>

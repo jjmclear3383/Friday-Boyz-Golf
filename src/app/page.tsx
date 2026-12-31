@@ -462,7 +462,7 @@ export default function Home() {
   const renderPlayerEditForm = () => {
     const course = getCourseById(currentTrip?.courseId || "") || FOREST_CREEK_NORTH;
     return (
-      <div className="px-4 py-3 space-y-3 bg-green-50/50">
+      <div className="px-4 py-3 space-y-3 bg-brand-50/50">
         <div>
           <label className="block text-xs font-medium text-slate-600 mb-1">Name</label>
           <input
@@ -501,12 +501,12 @@ export default function Home() {
         <div>
           <label className="block text-xs font-medium text-slate-600 mb-1">Walking or Riding?</label>
           <div className="grid grid-cols-2 gap-3">
-            <label className={`flex items-center justify-center gap-2 border rounded-lg px-3 py-2 cursor-pointer bg-white ${editPlayerTransport === "walking" ? "border-green-600 bg-green-50" : "border-slate-200"}`}>
-              <input type="radio" checked={editPlayerTransport === "walking"} onChange={() => setEditPlayerTransport("walking")} className="accent-green-700" />
+            <label className={`flex items-center justify-center gap-2 border rounded-lg px-3 py-2 cursor-pointer bg-white ${editPlayerTransport === "walking" ? "border-brand-600 bg-brand-50" : "border-slate-200"}`}>
+              <input type="radio" checked={editPlayerTransport === "walking"} onChange={() => setEditPlayerTransport("walking")} className="accent-brand-700" />
               Walking
             </label>
-            <label className={`flex items-center justify-center gap-2 border rounded-lg px-3 py-2 cursor-pointer bg-white ${editPlayerTransport === "riding" ? "border-green-600 bg-green-50" : "border-slate-200"}`}>
-              <input type="radio" checked={editPlayerTransport === "riding"} onChange={() => setEditPlayerTransport("riding")} className="accent-green-700" />
+            <label className={`flex items-center justify-center gap-2 border rounded-lg px-3 py-2 cursor-pointer bg-white ${editPlayerTransport === "riding" ? "border-brand-600 bg-brand-50" : "border-slate-200"}`}>
+              <input type="radio" checked={editPlayerTransport === "riding"} onChange={() => setEditPlayerTransport("riding")} className="accent-brand-700" />
               Riding
             </label>
           </div>
@@ -522,7 +522,7 @@ export default function Home() {
           <button
             type="button"
             onClick={handleSavePlayerEdit}
-            className="w-full bg-green-700 text-white font-medium py-2.5 rounded-lg"
+            className="w-full bg-brand-700 text-white font-medium py-2.5 rounded-lg"
           >
             Save
           </button>
@@ -630,7 +630,7 @@ export default function Home() {
 
   const choiceClass = (on: boolean) =>
     "py-2.5 rounded-lg border font-medium text-sm " +
-    (on ? "border-green-600 bg-green-50 text-green-800" : "border-slate-200 text-slate-700 bg-white");
+    (on ? "border-brand-600 bg-brand-50 text-brand-800" : "border-slate-200 text-slate-700 bg-white");
 
   const renderMatchBuilder = () => {
     if (!currentTrip) return null;
@@ -699,7 +699,7 @@ export default function Home() {
               type="checkbox"
               checked={mHcp === "full"}
               onChange={() => setMHcp(mHcp === "full" ? "off_low" : "full")}
-              className="accent-green-700 w-5 h-5"
+              className="accent-brand-700 w-5 h-5"
             />
             <span className="text-sm font-medium text-slate-700">Use full handicaps</span>
           </label>
@@ -730,7 +730,7 @@ export default function Home() {
                       onClick={() => toggleMatchSide(p.id, "A")}
                       className={
                         "w-12 h-10 rounded-lg border font-semibold " +
-                        (inA ? "bg-green-700 border-green-700 text-white" : "border-slate-300 text-slate-600 bg-white")
+                        (inA ? "bg-brand-700 border-brand-700 text-white" : "border-slate-300 text-slate-600 bg-white")
                       }
                     >
                       A
@@ -797,7 +797,7 @@ export default function Home() {
           <button
             type="button"
             onClick={saveMatch}
-            className="w-full bg-green-700 text-white font-medium py-2.5 rounded-lg"
+            className="w-full bg-brand-700 text-white font-medium py-2.5 rounded-lg"
           >
             Save Match
           </button>
@@ -861,7 +861,7 @@ export default function Home() {
               <button
                 type="button"
                 onClick={() => startEditMatch(m)}
-                className="text-sm text-green-700 font-medium border border-green-200 rounded-md px-3 py-1.5"
+                className="text-sm text-brand-700 font-medium border border-brand-200 rounded-md px-3 py-1.5"
               >
                 Edit
               </button>
@@ -880,7 +880,7 @@ export default function Home() {
           <button
             type="button"
             onClick={() => setOpenScorecards((prev) => ({ ...prev, [m.id]: !prev[m.id] }))}
-            className="mt-3 w-full border border-green-200 text-green-700 font-medium py-2 rounded-lg text-sm bg-white"
+            className="mt-3 w-full border border-brand-200 text-brand-700 font-medium py-2 rounded-lg text-sm bg-white"
           >
             {openScorecards[m.id] ? "Hide Scorecard" : "Show Scorecard"}
           </button>
@@ -1016,7 +1016,7 @@ export default function Home() {
     };
     const junkIds = [...sideAIds, ...sideBIds.filter((id) => !sideAIds.includes(id))];
     const nameCol = "sticky left-0 bg-white text-left pr-2 pl-1 py-1 font-medium whitespace-nowrap max-w-[7.5rem] truncate";
-    const junkNameCol = nameCol.replace("bg-white", "bg-amber-50");
+    const junkNameCol = nameCol.replace("bg-white", "bg-brand-50");
 
     const nine = (from: number, to: number, totalLabel: string, seg: NassauSegmentResult) => {
       const holes = Array.from({ length: to - from + 1 }, (_, i) => from + i);
@@ -1027,7 +1027,7 @@ export default function Home() {
               <tr className="bg-slate-50 text-slate-500">
                 <th className={nameCol + " bg-slate-50"}>Hole</th>
                 {holes.map((h) => (
-                  <th key={h} className={"px-1 py-1 font-medium text-center min-w-[1.75rem]" + (h === highlightHole ? " bg-amber-100 text-amber-900 rounded" : "")}>{h}</th>
+                  <th key={h} className={"px-1 py-1 font-medium text-center min-w-[1.75rem]" + (h === highlightHole ? " bg-brand-100 text-brand-900 rounded" : "")}>{h}</th>
                 ))}
                 <th className="px-1 py-1 font-semibold text-center min-w-[2rem]">{totalLabel}</th>
                 {junkOn && from === 10 && (
@@ -1037,7 +1037,7 @@ export default function Home() {
               <tr className="text-slate-400">
                 <td className={nameCol}>Par</td>
                 {holes.map((h) => (
-                  <td key={h} className={"px-1 py-0.5 text-center" + (h === highlightHole ? " bg-amber-50" : "")}>
+                  <td key={h} className={"px-1 py-0.5 text-center" + (h === highlightHole ? " bg-brand-50" : "")}>
                     {course.holes.find((x) => x.number === h)?.par ?? ""}
                   </td>
                 ))}
@@ -1053,7 +1053,7 @@ export default function Home() {
                 {holes.map((h) => {
                   const r = result.holes[h - 1];
                   return (
-                    <td key={h} className={"px-0.5 py-1 text-center" + (h === highlightHole ? " bg-amber-50" : "")}>
+                    <td key={h} className={"px-0.5 py-1 text-center" + (h === highlightHole ? " bg-brand-50" : "")}>
                       <span className={"inline-block min-w-[1.5rem] px-0.5 py-0.5 " + (r?.winner === "A" ? winClass : "")}>
                         {cell(r?.teamANet)}
                       </span>
@@ -1071,7 +1071,7 @@ export default function Home() {
                       {players.find((p) => p.id === pid)?.name ?? ""}
                     </td>
                     {holes.map((h) => (
-                      <td key={h} className={"px-0.5 py-0.5 text-center" + (h === highlightHole ? " bg-amber-50" : "")}>
+                      <td key={h} className={"px-0.5 py-0.5 text-center" + (h === highlightHole ? " bg-brand-50" : "")}>
                         {cell(playerNet(pid, h))}
                         {scorecardMarker(pid, h)}
                       </td>
@@ -1085,7 +1085,7 @@ export default function Home() {
                 {holes.map((h) => {
                   const r = result.holes[h - 1];
                   return (
-                    <td key={h} className={"px-0.5 py-1 text-center" + (h === highlightHole ? " bg-amber-50" : "")}>
+                    <td key={h} className={"px-0.5 py-1 text-center" + (h === highlightHole ? " bg-brand-50" : "")}>
                       <span className={"inline-block min-w-[1.5rem] px-0.5 py-0.5 " + (r?.winner === "B" ? winClass : "")}>
                         {cell(r?.teamBNet)}
                       </span>
@@ -1103,7 +1103,7 @@ export default function Home() {
                       {players.find((p) => p.id === pid)?.name ?? ""}
                     </td>
                     {holes.map((h) => (
-                      <td key={h} className={"px-0.5 py-0.5 text-center" + (h === highlightHole ? " bg-amber-50" : "")}>
+                      <td key={h} className={"px-0.5 py-0.5 text-center" + (h === highlightHole ? " bg-brand-50" : "")}>
                         {cell(playerNet(pid, h))}
                         {scorecardMarker(pid, h)}
                       </td>
@@ -1114,10 +1114,10 @@ export default function Home() {
                 ))}
               {junkOn && junkIds.length > 0 && (
                 <>
-                  <tr className="border-t-2 border-slate-200 bg-amber-50 text-[10px]">
-                    <td className={junkNameCol + " font-semibold text-amber-800 uppercase tracking-wide"}>Junk</td>
+                  <tr className="border-t-2 border-slate-200 bg-brand-50 text-[10px]">
+                    <td className={junkNameCol + " font-semibold text-brand-800 uppercase tracking-wide"}>Junk</td>
                     {holes.map((h) => (
-                      <td key={h} className={"px-0.5 py-0.5" + (h === highlightHole ? " bg-amber-50" : "")}></td>
+                      <td key={h} className={"px-0.5 py-0.5" + (h === highlightHole ? " bg-brand-50" : "")}></td>
                     ))}
                     <td></td>
                     {from === 10 && <td></td>}
@@ -1127,14 +1127,14 @@ export default function Home() {
                     const inn = junkSum(pid, 10, 18);
                     const sub = from === 1 ? out : inn;
                     return (
-                      <tr key={"j-" + pid} className="bg-amber-50 text-[11px] text-slate-600">
+                      <tr key={"j-" + pid} className="bg-brand-50 text-[11px] text-slate-600">
                         <td className={junkNameCol + " pl-3 font-normal"}>
                           {players.find((p) => p.id === pid)?.name ?? ""}
                         </td>
                         {holes.map((h) => {
                           const j = junkHole(pid, h);
                           return (
-                            <td key={h} className={"px-0.5 py-0.5 text-center" + (h === highlightHole ? " bg-amber-50" : "")}>
+                            <td key={h} className={"px-0.5 py-0.5 text-center" + (h === highlightHole ? " bg-brand-50" : "")}>
                               {j > 0 ? j : ""}
                             </td>
                           );
@@ -1241,7 +1241,7 @@ export default function Home() {
                   <span className="text-sm font-semibold text-slate-800 truncate">
                     {nameA} vs {nameB}
                   </span>
-                  <span className="text-xs text-green-700 font-medium shrink-0">
+                  <span className="text-xs text-brand-700 font-medium shrink-0">
                     {open ? "Hide Scorecard" : "Show Scorecard"}
                   </span>
                 </div>
@@ -1249,7 +1249,7 @@ export default function Home() {
                   Front: {result.front.status} · Back: {result.back.status} · Overall: {result.overall.status}
                 </div>
                 {trip.junkAllowed && (
-                  <div className="text-[11px] text-amber-800 mt-0.5 truncate">
+                  <div className="text-[11px] text-brand-800 mt-0.5 truncate">
                     Junk:{" "}
                     {[...sideAIds, ...sideBIds.filter((id) => !sideAIds.includes(id))]
                       .map((pid) => {
@@ -1456,7 +1456,7 @@ export default function Home() {
             <button
               type="button"
               onClick={handleRandomizeGroups}
-              className="bg-green-700 text-white font-medium py-2.5 rounded-lg text-sm"
+              className="bg-brand-700 text-white font-medium py-2.5 rounded-lg text-sm"
             >
               {hasGroups ? "Re-randomize" : "Randomize groups"}
             </button>
@@ -1523,8 +1523,8 @@ export default function Home() {
               ))}
 
               {unassigned.length > 0 && (
-                <div className="border border-amber-200 rounded-lg">
-                  <div className="px-3 py-2 bg-amber-50 rounded-t-lg text-sm font-semibold text-amber-800">
+                <div className="border border-brand-200 rounded-lg">
+                  <div className="px-3 py-2 bg-brand-50 rounded-t-lg text-sm font-semibold text-brand-800">
                     Not in a group ({unassigned.length})
                   </div>
                   <div className="divide-y">
@@ -1691,7 +1691,7 @@ export default function Home() {
   const Header = ({ title, onBack }: { title: string; onBack?: () => void }) => (
     <div className="sticky top-0 z-10 bg-white border-b border-slate-200 px-4 py-3 flex items-center gap-3">
       {onBack && (
-        <button onClick={onBack} className="text-green-700 font-medium text-lg">
+        <button onClick={onBack} className="text-brand-700 font-medium text-lg">
           ←
         </button>
       )}
@@ -1769,10 +1769,10 @@ export default function Home() {
   // HOME
   if (screen === "home") {
     return (
-      <div className="min-h-screen flex flex-col max-w-md mx-auto bg-slate-50">
-        <div className="bg-green-800 text-white px-6 py-6 text-center">
+      <div className="min-h-screen flex flex-col max-w-md mx-auto bg-white">
+        <div className="bg-brand-800 text-white px-6 py-6 text-center">
           <h1 className="text-2xl font-bold tracking-tight">{branding.name}</h1>
-          <p className="text-green-100 text-sm mt-1">Start a game</p>
+          <p className="text-brand-100 text-sm mt-1">Start a game</p>
         </div>
 
         <div className="flex-1 p-4 space-y-5">
@@ -1791,7 +1791,7 @@ export default function Home() {
               <button
                 type="button"
                 onClick={() => setRegistrationOpen(true)}
-                className="shrink-0 border border-green-700 text-green-700 font-semibold px-4 py-2 rounded-lg text-sm"
+                className="shrink-0 border border-brand-700 text-brand-700 font-semibold px-4 py-2 rounded-lg text-sm"
               >
                 My Profile
               </button>
@@ -1799,7 +1799,7 @@ export default function Home() {
               <button
                 type="button"
                 onClick={() => setRegistrationOpen(true)}
-                className="shrink-0 bg-green-700 text-white font-semibold px-4 py-2 rounded-lg text-sm"
+                className="shrink-0 bg-brand-700 text-white font-semibold px-4 py-2 rounded-lg text-sm"
               >
                 Register
               </button>
@@ -1869,7 +1869,7 @@ export default function Home() {
                           prev.includes(g) ? prev.filter((x) => x !== g) : [...prev, g]
                         );
                       }}
-                      className="accent-green-700"
+                      className="accent-brand-700"
                     />
                     <span className="text-sm font-medium capitalize">
                       {g === "nassau" ? "Nassau" : g}
@@ -1917,7 +1917,7 @@ export default function Home() {
                 <button
                   type="button"
                   onClick={() => setPlacePcts([...placePcts, 0])}
-                  className="mt-2 text-sm text-green-700"
+                  className="mt-2 text-sm text-brand-700"
                 >
                   + Add place
                 </button>
@@ -1965,7 +1965,7 @@ export default function Home() {
                       type="checkbox"
                       checked={nassauPress === "two_down"}
                       onChange={() => setNassauPress(nassauPress === "two_down" ? "none" : "two_down")}
-                      className="accent-green-700"
+                      className="accent-brand-700"
                     />
                     2 down auto press
                   </label>
@@ -1974,7 +1974,7 @@ export default function Home() {
                       type="checkbox"
                       checked={nassauPress === "pissed"}
                       onChange={() => setNassauPress(nassauPress === "pissed" ? "none" : "pissed")}
-                      className="accent-green-700"
+                      className="accent-brand-700"
                     />
                     Press when Pissed
                   </label>
@@ -1986,7 +1986,7 @@ export default function Home() {
                       type="checkbox"
                       checked={junkAllowed}
                       onChange={() => setJunkAllowed(!junkAllowed)}
-                      className="accent-green-700"
+                      className="accent-brand-700"
                     />
                     Junk is allowed
                   </label>
@@ -2007,7 +2007,7 @@ export default function Home() {
 
             <button
               onClick={handleCreateTrip}
-              className="w-full bg-green-700 hover:bg-green-800 text-white font-semibold py-4 rounded-xl text-lg"
+              className="w-full bg-brand-700 hover:bg-brand-800 text-white font-semibold py-4 rounded-xl text-lg"
             >
               Create Game
             </button>
@@ -2089,7 +2089,7 @@ export default function Home() {
 
           {!isSupabaseConfigured && (
             <div className="space-y-2">
-              <p className="text-xs text-center text-amber-700 bg-amber-50 rounded-lg p-2">
+              <p className="text-xs text-center text-brand-700 bg-brand-50 rounded-lg p-2">
                 Running in local mode. Set up Supabase (see README) so everyone can join from their own phones.
               </p>
               {trips.length > 0 && (
@@ -2145,7 +2145,7 @@ export default function Home() {
   // CREATE TRIP
   if (screen === "create-trip") {
     return (
-      <div className="min-h-screen flex flex-col max-w-md mx-auto bg-slate-50">
+      <div className="min-h-screen flex flex-col max-w-md mx-auto bg-white">
         <Header title="Create New Game" onBack={() => setScreen("home")} />
 
         <div className="flex-1 p-4 space-y-5">
@@ -2158,7 +2158,7 @@ export default function Home() {
               value={tripName}
               onChange={(e) => setTripName(e.target.value)}
               placeholder="Pinehurst 2026"
-              className="w-full border border-slate-300 rounded-lg px-3 py-3 text-base focus:outline-none focus:ring-2 focus:ring-green-600"
+              className="w-full border border-slate-300 rounded-lg px-3 py-3 text-base focus:outline-none focus:ring-2 focus:ring-brand-600"
             />
           </div>
 
@@ -2221,7 +2221,7 @@ export default function Home() {
                     value={tee.id}
                     checked={selectedTee === tee.id}
                     onChange={() => setSelectedTee(tee.id)}
-                    className="accent-green-700"
+                    className="accent-brand-700"
                   />
                   <div>
                     <div className="font-medium">{tee.name}</div>
@@ -2249,7 +2249,7 @@ export default function Home() {
                         prev.includes(g) ? prev.filter((x) => x !== g) : [...prev, g]
                       );
                     }}
-                    className="accent-green-700"
+                    className="accent-brand-700"
                   />
                   <span className="font-medium capitalize">{g === "nassau" ? "Nassau" : g}</span>
                 </label>
@@ -2296,7 +2296,7 @@ export default function Home() {
             <button
               type="button"
               onClick={() => setPlacePcts([...placePcts, 0])}
-              className="mt-2 text-sm text-green-700"
+              className="mt-2 text-sm text-brand-700"
             >
               + Add place
             </button>
@@ -2344,7 +2344,7 @@ export default function Home() {
                     type="checkbox"
                     checked={nassauPress === "two_down"}
                     onChange={() => setNassauPress(nassauPress === "two_down" ? "none" : "two_down")}
-                    className="accent-green-700"
+                    className="accent-brand-700"
                   />
                   2 down auto press
                 </label>
@@ -2353,7 +2353,7 @@ export default function Home() {
                     type="checkbox"
                     checked={nassauPress === "pissed"}
                     onChange={() => setNassauPress(nassauPress === "pissed" ? "none" : "pissed")}
-                    className="accent-green-700"
+                    className="accent-brand-700"
                   />
                   Press when Pissed
                 </label>
@@ -2365,7 +2365,7 @@ export default function Home() {
                     type="checkbox"
                     checked={junkAllowed}
                     onChange={() => setJunkAllowed(!junkAllowed)}
-                    className="accent-green-700"
+                    className="accent-brand-700"
                   />
                   Junk is allowed
                 </label>
@@ -2384,7 +2384,7 @@ export default function Home() {
             </div>
           )}
 
-          <div className="bg-green-50 border border-green-200 rounded-lg p-3 text-sm text-green-800">
+          <div className="bg-brand-50 border border-brand-200 rounded-lg p-3 text-sm text-brand-800">
             {(selectedGames.includes("stableford") || selectedGames.includes("skins")) && (
               <div>Each game&apos;s total pot = players × that game&apos;s buy-in.</div>
             )}
@@ -2397,7 +2397,7 @@ export default function Home() {
         <div className="p-4">
           <button
             onClick={handleCreateTrip}
-            className="w-full bg-green-700 hover:bg-green-800 text-white font-semibold py-4 rounded-xl text-lg"
+            className="w-full bg-brand-700 hover:bg-brand-800 text-white font-semibold py-4 rounded-xl text-lg"
           >
             Create Game
           </button>
@@ -2412,7 +2412,7 @@ export default function Home() {
     const teams = currentTrip.teams || [];
 
     return (
-      <div className="min-h-screen flex flex-col max-w-md mx-auto bg-slate-50">
+      <div className="min-h-screen flex flex-col max-w-md mx-auto bg-white">
         <Header title="Add Players" onBack={() => setScreen("dashboard")} />
 
         <div className="flex-1 p-4 space-y-5 overflow-y-auto">
@@ -2428,7 +2428,7 @@ export default function Home() {
           </div>
 
           {currentTrip.recurringOccurrence && (
-            <div className="bg-green-50 border border-green-200 rounded-lg p-3 text-sm text-green-800 space-y-1">
+            <div className="bg-brand-50 border border-brand-200 rounded-lg p-3 text-sm text-brand-800 space-y-1">
               <div className="font-semibold">Players for {currentTrip.startDate} only</div>
               <div>Sign-up code: <span className="font-mono font-bold">{currentTrip.inviteCode}</span></div>
               <div className="text-xs">Adding or removing players here does not change other weeks or the weekly regulars.</div>
@@ -2456,7 +2456,7 @@ export default function Home() {
                         <button
                           type="button"
                           onClick={() => startEditPlayer(p)}
-                          className="text-sm text-green-700 font-medium px-2 py-1"
+                          className="text-sm text-brand-700 font-medium px-2 py-1"
                         >
                           Edit
                         </button>
@@ -2527,7 +2527,7 @@ export default function Home() {
                   if (typeof deviceProfile.handicapIndex === "number") setJoinIndex(formatHandicap(deviceProfile.handicapIndex));
                   if (deviceProfile.transport) setJoinTransport(deviceProfile.transport);
                 }}
-                className="w-full border border-green-200 text-green-700 font-medium py-2 rounded-lg text-sm"
+                className="w-full border border-brand-200 text-brand-700 font-medium py-2 rounded-lg text-sm"
               >
                 Use my name ({deviceProfile.fullName})
               </button>
@@ -2567,7 +2567,7 @@ export default function Home() {
                       value={tee.id}
                       checked={joinTee === tee.id}
                       onChange={() => setJoinTee(tee.id)}
-                      className="accent-green-700"
+                      className="accent-brand-700"
                     />
                     <span className="text-sm">{tee.name}</span>
                   </label>
@@ -2577,19 +2577,19 @@ export default function Home() {
             <div>
               <label className="block text-sm font-medium text-slate-700 mb-2">Walking or Riding?</label>
               <div className="grid grid-cols-2 gap-3">
-                <label className={`flex items-center justify-center gap-2 border rounded-lg px-3 py-2 cursor-pointer ${joinTransport === "walking" ? "border-green-600 bg-green-50" : "border-slate-200"}`}>
-                  <input type="radio" checked={joinTransport === "walking"} onChange={() => setJoinTransport("walking")} className="accent-green-700" />
+                <label className={`flex items-center justify-center gap-2 border rounded-lg px-3 py-2 cursor-pointer ${joinTransport === "walking" ? "border-brand-600 bg-brand-50" : "border-slate-200"}`}>
+                  <input type="radio" checked={joinTransport === "walking"} onChange={() => setJoinTransport("walking")} className="accent-brand-700" />
                   Walking
                 </label>
-                <label className={`flex items-center justify-center gap-2 border rounded-lg px-3 py-2 cursor-pointer ${joinTransport === "riding" ? "border-green-600 bg-green-50" : "border-slate-200"}`}>
-                  <input type="radio" checked={joinTransport === "riding"} onChange={() => setJoinTransport("riding")} className="accent-green-700" />
+                <label className={`flex items-center justify-center gap-2 border rounded-lg px-3 py-2 cursor-pointer ${joinTransport === "riding" ? "border-brand-600 bg-brand-50" : "border-slate-200"}`}>
+                  <input type="radio" checked={joinTransport === "riding"} onChange={() => setJoinTransport("riding")} className="accent-brand-700" />
                   Riding
                 </label>
               </div>
             </div>
             <button
               onClick={handleJoinAsPlayer}
-              className="w-full bg-green-700 text-white font-medium py-3 rounded-lg"
+              className="w-full bg-brand-700 text-white font-medium py-3 rounded-lg"
             >
               Add Player
             </button>
@@ -2615,7 +2615,7 @@ export default function Home() {
         <div className="p-4 border-t bg-white">
           <button
             onClick={() => setScreen("dashboard")}
-            className="w-full bg-green-700 text-white font-semibold py-4 rounded-xl text-lg"
+            className="w-full bg-brand-700 text-white font-semibold py-4 rounded-xl text-lg"
           >
             Done — Go to Game
           </button>
@@ -2632,7 +2632,7 @@ export default function Home() {
     );
 
     return (
-      <div className="min-h-screen flex flex-col max-w-md mx-auto bg-slate-50">
+      <div className="min-h-screen flex flex-col max-w-md mx-auto bg-white">
         <Header title={currentTrip.name} onBack={() => setScreen("home")} />
 
         <div className="px-4 py-3 bg-white border-b border-slate-100">
@@ -2645,12 +2645,12 @@ export default function Home() {
           {currentTrip.inviteCode && (
             <div className="mt-2 flex items-center gap-2">
               <span className="text-xs text-slate-500">Invite code:</span>
-              <span className="font-mono font-bold text-green-800 tracking-widest bg-green-50 px-2 py-0.5 rounded">
+              <span className="font-mono font-bold text-brand-800 tracking-widest bg-brand-50 px-2 py-0.5 rounded">
                 {currentTrip.inviteCode}
               </span>
               <button
                 type="button"
-                className="text-xs text-green-700 underline"
+                className="text-xs text-brand-700 underline"
                 onClick={() => {
                   navigator.clipboard?.writeText(currentTrip.inviteCode || "");
                   alert("Invite code copied!");
@@ -2670,7 +2670,7 @@ export default function Home() {
               </h2>
               <button
                 onClick={() => setScreen("join-trip")}
-                className="text-sm text-green-700 font-medium"
+                className="text-sm text-brand-700 font-medium"
               >
                 + Sign Up
               </button>
@@ -2713,7 +2713,7 @@ export default function Home() {
                     <button
                       type="button"
                       onClick={() => startEditPlayer(p)}
-                      className="text-sm text-green-700 font-medium border border-green-200 rounded-md px-3 py-1.5"
+                      className="text-sm text-brand-700 font-medium border border-brand-200 rounded-md px-3 py-1.5"
                     >
                       Edit
                     </button>
@@ -2762,7 +2762,7 @@ export default function Home() {
                 setCurrentHole(1);
                 setScreen("score-entry");
               }}
-              className="bg-green-700 text-white font-semibold py-4 rounded-xl"
+              className="bg-brand-700 text-white font-semibold py-4 rounded-xl"
             >
               Enter Scores
             </button>
@@ -2822,7 +2822,7 @@ export default function Home() {
                   }}
                   className={`px-3 py-1.5 rounded-full text-sm font-medium ${
                     currentTrip.selectedTeeId === t.id
-                      ? "bg-green-700 text-white"
+                      ? "bg-brand-700 text-white"
                       : "bg-slate-100 text-slate-700"
                   }`}
                 >
@@ -2919,7 +2919,7 @@ export default function Home() {
     };
 
     return (
-      <div className="min-h-screen flex flex-col max-w-md mx-auto bg-slate-50">
+      <div className="min-h-screen flex flex-col max-w-md mx-auto bg-white">
         <Header title="Score Entry" onBack={() => setScreen("dashboard")} />
 
         <div className="px-4 py-3 bg-white border-b flex items-center justify-between">
@@ -2945,7 +2945,7 @@ export default function Home() {
                 <button
                   type="button"
                   onClick={() => setSwitchingMe(true)}
-                  className="text-green-700 font-medium text-sm py-1"
+                  className="text-brand-700 font-medium text-sm py-1"
                 >
                   Not you? Switch
                 </button>
@@ -2971,7 +2971,7 @@ export default function Home() {
                       onClick={() => setMeForTrip(currentTrip.id, pl.id)}
                       className={
                         "w-full text-left px-3 py-3 flex items-center justify-between gap-2 " +
-                        (me?.id === pl.id ? "bg-green-50" : "bg-white")
+                        (me?.id === pl.id ? "bg-brand-50" : "bg-white")
                       }
                     >
                       <span className="font-medium text-slate-800">{pl.name}</span>
@@ -2993,7 +2993,7 @@ export default function Home() {
           )}
 
           {lockedMessage && !showWhoPicker && (
-            <div className="bg-amber-50 border border-amber-200 rounded-lg px-4 py-4 text-center text-sm text-amber-800">
+            <div className="bg-brand-50 border border-brand-200 rounded-lg px-4 py-4 text-center text-sm text-brand-800">
               {lockedMessage}. Ask whoever set up the groups to add you.
             </div>
           )}
@@ -3001,7 +3001,7 @@ export default function Home() {
           <button
             type="button"
             onClick={() => setScreen("results")}
-            className="w-full bg-white border border-green-200 text-green-700 font-semibold py-2.5 rounded-xl text-sm"
+            className="w-full bg-white border border-brand-200 text-brand-700 font-semibold py-2.5 rounded-xl text-sm"
           >
             View Results →
           </button>
@@ -3009,8 +3009,8 @@ export default function Home() {
           {renderEntryScorecards(scoreGroupsActive && myGroup ? myGroup.playerIds : null)}
 
           {isNassau && currentTrip.nassauPress === "pissed" && (currentTrip.nassauMatches || []).length > 0 && (
-            <div className="bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 space-y-1">
-              <div className="text-xs font-semibold text-amber-800">
+            <div className="bg-brand-50 border border-brand-200 rounded-lg px-3 py-2 space-y-1">
+              <div className="text-xs font-semibold text-brand-800">
                 Press when Pissed: start a new bet on hole {currentHole}
               </div>
               {(currentTrip.nassauMatches || []).map((m) => {
@@ -3021,7 +3021,7 @@ export default function Home() {
                       type="checkbox"
                       checked={pressed}
                       onChange={() => togglePress(m.id)}
-                      className="accent-amber-600 w-5 h-5"
+                      className="accent-brand-600 w-5 h-5"
                     />
                     <span>
                       {nassauSideName(m.sideA, currentTrip.players)} vs {nassauSideName(m.sideB, currentTrip.players)}
@@ -3131,7 +3131,7 @@ export default function Home() {
                         value={score ?? ""}
                         onFocus={(e) => e.target.select()}
                         onChange={(e) => handleScoreInput(player.id, currentHole, e.target.value)}
-                        className="w-24 text-center text-3xl font-bold border-2 border-slate-300 rounded-lg py-2 focus:outline-none focus:border-green-600"
+                        className="w-24 text-center text-3xl font-bold border-2 border-slate-300 rounded-lg py-2 focus:outline-none focus:border-brand-600"
                         placeholder="–"
                         aria-label={player.name + " score on hole " + currentHole}
                       />
@@ -3171,7 +3171,7 @@ export default function Home() {
           <button
             onClick={() => setCurrentHole(Math.min(18, currentHole + 1))}
             disabled={currentHole === 18}
-            className="flex-1 py-3 rounded-xl bg-green-700 text-white font-medium disabled:opacity-40"
+            className="flex-1 py-3 rounded-xl bg-brand-700 text-white font-medium disabled:opacity-40"
           >
             Next →
           </button>
@@ -3193,7 +3193,7 @@ export default function Home() {
       .sort((a, b) => b.rel - a.rel || b.pts - a.pts);
 
     return (
-      <div className="min-h-screen flex flex-col max-w-md mx-auto bg-slate-50">
+      <div className="min-h-screen flex flex-col max-w-md mx-auto bg-white">
         <Header title="Stableford" onBack={() => setScreen("dashboard")} />
 
         <div className="px-4 py-2 bg-white border-b text-sm text-slate-500">
@@ -3263,7 +3263,7 @@ export default function Home() {
       .sort((a, b) => b.skins - a.skins);
 
     return (
-      <div className="min-h-screen flex flex-col max-w-md mx-auto bg-slate-50">
+      <div className="min-h-screen flex flex-col max-w-md mx-auto bg-white">
         <Header title="Skins" onBack={() => setScreen("dashboard")} />
 
         <div className="px-4 py-2 bg-white border-b text-sm text-slate-500">
@@ -3368,7 +3368,7 @@ export default function Home() {
     };
 
     return (
-      <div className="min-h-screen flex flex-col max-w-md mx-auto bg-slate-50">
+      <div className="min-h-screen flex flex-col max-w-md mx-auto bg-white">
         <Header title="Nassau" onBack={() => setScreen("dashboard")} />
 
         <div className="flex-1 p-4 space-y-4">
@@ -3424,7 +3424,7 @@ export default function Home() {
                         <div className="flex gap-2">
                           <button
                             onClick={saveEditTeam}
-                            className="text-sm bg-green-700 text-white px-3 py-1 rounded"
+                            className="text-sm bg-brand-700 text-white px-3 py-1 rounded"
                           >
                             Save
                           </button>
@@ -3450,7 +3450,7 @@ export default function Home() {
                         <div className="flex gap-2">
                           <button
                             onClick={() => startEditTeam(t)}
-                            className="text-xs text-green-700"
+                            className="text-xs text-brand-700"
                           >
                             Edit
                           </button>
@@ -3525,21 +3525,21 @@ export default function Home() {
     }).sort((a, b) => a.total - b.total);
 
     return (
-      <div className="min-h-screen flex flex-col max-w-md mx-auto bg-slate-50">
+      <div className="min-h-screen flex flex-col max-w-md mx-auto bg-white">
         <Header title="Final Results" onBack={() => setScreen("dashboard")} />
 
         <div className="flex-1 p-4 space-y-6">
           {/* Pot summary */}
-          <div className="bg-green-50 border border-green-200 rounded-xl p-4 text-sm">
-            <div className="font-semibold text-green-900 mb-2">Money Summary</div>
-            <div className="space-y-1 text-green-800">
+          <div className="bg-brand-50 border border-brand-200 rounded-xl p-4 text-sm">
+            <div className="font-semibold text-brand-900 mb-2">Money Summary</div>
+            <div className="space-y-1 text-brand-800">
 
               {showStableford && <div className="flex justify-between gap-2"><span>Stableford pot ({formatMoney(stablefordBuyIn)} per player × {numPlayers})</span><span>{formatMoney(stablefordPot)}</span></div>}
               {showSkins && <div className="flex justify-between gap-2"><span>Skins pot ({formatMoney(skinsBuyIn)} per player × {numPlayers})</span><span>{formatMoney(skinsPot)}</span></div>}
               {(showStableford || showSkins) && <div className="flex justify-between font-medium"><span>Total Pot</span><span>{formatMoney(totalPot)}</span></div>}
               {showNassau && <div className="flex justify-between"><span>Nassau</span><span>Fixed amounts</span></div>}
               {showStableford && (
-                <div className="text-xs text-green-700 mt-1">
+                <div className="text-xs text-brand-700 mt-1">
                   Places: {placePcts.map((p, i) => `${p}%`).join(" / ")} (ties share)
                 </div>
               )}

@@ -14,36 +14,30 @@ function escape(value) {
 
 function artwork() {
   const mono = (brand.iconMonogram || "").trim();
-  const golf =
-    '<ellipse cx="252" cy="382" rx="158" ry="45" fill="#15803d"/>' +
-    '<path d="M190 103V376" fill="none" stroke="#ffffff" stroke-width="20" stroke-linecap="round"/>' +
-    '<path d="M198 91L371 145L198 222Z" fill="#facc15" stroke="#facc15" stroke-width="12" stroke-linejoin="round"/>' +
-    '<ellipse cx="190" cy="378" rx="43" ry="12" fill="#14532d"/>' +
-    '<circle cx="309" cy="337" r="70" fill="#ffffff"/>' +
-    '<g fill="#cbd5e1">' +
-      '<circle cx="284" cy="307" r="7"/><circle cx="312" cy="299" r="7"/><circle cx="339" cy="310" r="7"/>' +
-      '<circle cx="270" cy="333" r="7"/><circle cx="298" cy="329" r="7"/><circle cx="326" cy="330" r="7"/>' +
-      '<circle cx="352" cy="337" r="7"/><circle cx="284" cy="357" r="7"/><circle cx="312" cy="356" r="7"/>' +
-      '<circle cx="339" cy="359" r="7"/><circle cx="299" cy="381" r="7"/><circle cx="326" cy="383" r="7"/>' +
-    '</g>';
-  if (mono === "P") {
-    return '<ellipse cx="258" cy="423" rx="151" ry="24" fill="#15803d"/>' +
-      '<path fill="#ffffff" fill-rule="evenodd" d="M143 105H277C348 105 386 143 386 204C386 267 346 303 275 303H211V414H143Z M211 165V243H273C304 243 318 229 318 204C318 179 304 165 273 165Z"/>' +
-      '<path d="M151 112V65" stroke="#ffffff" stroke-width="16" stroke-linecap="round"/>' +
-      '<path d="M158 61L239 78L158 99Z" fill="#facc15" stroke="#facc15" stroke-width="6" stroke-linejoin="round"/>' +
-      '<circle cx="322" cy="365" r="61" fill="#ffffff"/>' +
-      '<g fill="#cbd5e1">' +
-      '<circle cx="300" cy="339" r="6"/><circle cx="324" cy="333" r="6"/><circle cx="347" cy="344" r="6"/>' +
-      '<circle cx="288" cy="362" r="6"/><circle cx="313" cy="359" r="6"/><circle cx="337" cy="362" r="6"/>' +
-      '<circle cx="358" cy="371" r="6"/><circle cx="300" cy="384" r="6"/><circle cx="325" cy="383" r="6"/>' +
-      '<circle cx="347" cy="389" r="6"/><circle cx="315" cy="404" r="6"/>' +
-      '</g>';
-  }
-  if (!mono) return golf;
-  const size = mono.length <= 2 ? 104 : Math.max(48, Math.floor(190 / mono.length));
-  return '<g transform="translate(256 215) scale(.73) translate(-256 -256)">' + golf + '</g>' +
-    '<text x="256" y="438" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-weight="700" font-size="' +
-    size + '" fill="#ffffff">' + escape(mono) + '</text>';
+  const white = "#ffffff";
+  const accent = brand.accentColor;
+  const navy = brand.themeColor;
+  const fontSize = mono.length <= 1 ? 164 : mono.length === 2 ? 104 : Math.max(36, Math.floor(220 / mono.length));
+  const letter = mono
+    ? '<text x="303" y="' + (mono.length <= 1 ? 267 : 235) + '" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-weight="700" font-size="' +
+      fontSize + '" fill="' + navy + '" transform="rotate(-4 303 210)">' + escape(mono) + '</text>'
+    : "";
+
+  return '' +
+    // Wavy pennant with a softly irregular trailing edge.
+    '<path d="M190 100 C235 78 270 88 306 99 C343 111 371 89 408 91 C431 93 445 108 463 119 C450 140 454 156 463 174 C471 191 451 204 438 217 C440 237 449 252 435 267 C407 282 389 269 366 274 C337 281 317 303 286 298 C255 293 236 276 211 287 C190 296 171 311 149 306 Z" fill="' + white + '"/>' +
+    // Shallow folds at the waving edges.
+    '<path d="M408 91 C431 93 445 108 463 119 C450 140 454 156 463 174 C471 191 451 204 438 217 C440 237 449 252 435 267 C418 275 406 274 393 272 C416 250 414 233 409 215 C428 195 433 185 425 166 C417 145 429 119 408 91 Z" fill="#dce5f2"/>' +
+    '<path d="M158 282 C187 290 207 273 230 272 C256 272 275 289 301 286 C326 284 345 268 369 267 C345 276 322 303 286 298 C255 293 236 276 211 287 C190 296 171 311 149 306 Z" fill="#dce5f2"/>' +
+    letter +
+    // Rope loop behind the lower pole.
+    '<path d="M143 326 C193 313 218 348 190 374 C164 399 96 397 75 370 C57 347 85 321 117 334" fill="none" stroke="' + "#a9c4e8" + '" stroke-width="15" stroke-linecap="round" stroke-linejoin="round"/>' +
+    '<path d="M193 79 L116 442" fill="none" stroke="' + navy + '" stroke-width="36" stroke-linecap="round"/>' +
+    '<path d="M193 79 L116 442" fill="none" stroke="' + white + '" stroke-width="21" stroke-linecap="round"/>' +
+    '<circle cx="196" cy="65" r="25" fill="' + accent + '"/>' +
+    // Rope crossing in front and curling away to the right.
+    '<path d="M105 351 C126 337 151 345 158 365 C168 394 125 419 107 401 C88 382 137 354 174 363 C210 371 226 407 266 407 C302 407 310 368 338 365 C365 361 373 389 350 400 C332 409 318 391 330 378" fill="none" stroke="' + navy + '" stroke-width="27" stroke-linecap="round" stroke-linejoin="round"/>' +
+    '<path d="M105 351 C126 337 151 345 158 365 C168 394 125 419 107 401 C88 382 137 354 174 363 C210 371 226 407 266 407 C302 407 310 368 338 365 C365 361 373 389 350 400 C332 409 318 391 330 378" fill="none" stroke="' + accent + '" stroke-width="15" stroke-linecap="round" stroke-linejoin="round"/>';
 }
 
 function icon(scale = 1, rounded = false) {

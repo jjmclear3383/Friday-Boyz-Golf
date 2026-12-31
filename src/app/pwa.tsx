@@ -92,9 +92,9 @@ export default function Pwa() {
 
   if (!updateReady) return null;
   return (
-    <div role="status" className="pwa-update fixed left-4 right-4 z-50 max-w-md mx-auto bg-green-800 text-white rounded-xl shadow-lg px-4 py-3 flex items-center justify-between gap-3">
+    <div role="status" className="pwa-update fixed left-4 right-4 z-50 max-w-md mx-auto bg-brand-800 text-white rounded-xl shadow-lg px-4 py-3 flex items-center justify-between gap-3">
       <span className="text-sm">A new version is available.</span>
-      <button type="button" onClick={() => window.location.reload()} className="bg-white text-green-800 rounded-lg px-3 py-2 text-sm font-semibold">
+      <button type="button" onClick={() => window.location.reload()} className="bg-white text-brand-800 rounded-lg px-3 py-2 text-sm font-semibold">
         Refresh
       </button>
     </div>
@@ -105,17 +105,17 @@ export function InstallHint() {
   const state = useSyncExternalStore(subscribeInstall, getInstallSnapshot, getServerInstallSnapshot);
   if (!state.ready || state.hidden || (!state.canPrompt && !state.ios)) return null;
   return (
-    <aside aria-label="Install the app" className="bg-green-50 border border-green-200 rounded-xl p-3 flex items-center gap-3">
+    <aside aria-label="Install the app" className="bg-brand-50 border border-brand-200 rounded-xl p-3 flex items-center gap-3">
       <div className="flex-1 min-w-0">
-        <div className="text-sm font-semibold text-green-900">Install the app</div>
-        <p className="text-xs text-green-800 mt-0.5">
+        <div className="text-sm font-semibold text-brand-900">Install the app</div>
+        <p className="text-xs text-brand-800 mt-0.5">
           {state.canPrompt
             ? "Add " + branding.name + " to your home screen."
             : "In Safari, tap Share, then Add to Home Screen."}
         </p>
       </div>
       {state.canPrompt && (
-        <button type="button" onClick={() => void promptInstall()} className="shrink-0 bg-green-700 text-white rounded-lg px-3 py-2 text-sm font-semibold">
+        <button type="button" onClick={() => void promptInstall()} className="shrink-0 bg-brand-700 text-white rounded-lg px-3 py-2 text-sm font-semibold">
           Install
         </button>
       )}

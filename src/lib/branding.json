@@ -3,8 +3,8 @@
   "shortName": "Press",
   "description": "Golf game scoring – Stableford & Skins",
   "iconMonogram": "P",
-  "themeColor": "#166534",
-  "backgroundColor": "#f8fafc",
+  "themeColor": "#001845",
+  "backgroundColor": "#ffffff",
   "iosSplash": [
     {
       "width": 320,
@@ -76,5 +76,7 @@
       "height": 912,
       "ratio": 3
     }
-  ]
+  ],
+  "secondaryColor": "#023e7d",
+  "accentColor": "#ffffff"
 }
