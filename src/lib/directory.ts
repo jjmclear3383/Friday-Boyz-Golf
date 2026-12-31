@@ -21,7 +21,27 @@ export const BUDDIES_KEY = "friday-boyz-golf-buddies";
 const LOCAL_DIRECTORY_KEY = "friday-boyz-golf-directory";
 const LOCAL_RECURRING_KEY = "friday-boyz-golf-recurring";
 
+export interface WeeklyGuest {
+  name: string;
+  handicapIndex: number;
+  transport: "walking" | "riding";
+}
+
+export function readWeeklyGuests(value: unknown): WeeklyGuest[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((g) => g && typeof g === "object" && typeof g.name === "string" && g.name.trim()
+      && typeof g.handicapIndex === "number" && Number.isFinite(g.handicapIndex))
+    .map((g) => ({
+      name: g.name.trim(),
+      handicapIndex: g.handicapIndex,
+      transport: g.transport === "walking" ? "walking" as const : "riding" as const,
+    }));
+}
+
 export interface RecurringSettings {
+  // Guests entered by hand, stored in the existing settings JSON.
+  guests?: WeeklyGuest[];
   buyIn: number;
   stablefordBuyIn?: number;
   skinsBuyIn?: number;
@@ -239,6 +259,7 @@ function mapRecurring(row: Record<string, any>): RecurringGame {
     playerIds: Array.isArray(row.player_ids) ? row.player_ids.filter((id: unknown) => typeof id === "string") : [],
     settings: {
       buyIn: Number(settings.buyIn) || 0,
+      ...(Array.isArray(settings.guests) ? { guests: readWeeklyGuests(settings.guests) } : {}),
       ...(explicitPots(settings) || {}),
       stablefordPct: Number(settings.stablefordPct) || 0,
       skinsPct: Number(settings.skinsPct) || 0,

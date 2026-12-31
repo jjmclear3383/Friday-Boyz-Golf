@@ -119,6 +119,7 @@ export interface Trip {
   junkAllowed?: boolean;
   junkAmount?: number;
   inviteCode?: string;
+  recurringOccurrence?: { recurringGameId: string; occurrenceDate: string } | null;
   players: Player[];
   rounds: PlayerRound[];
   // Nassau best-ball matches

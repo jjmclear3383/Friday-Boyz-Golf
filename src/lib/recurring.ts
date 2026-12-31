@@ -1,5 +1,6 @@
 import { explicitPots } from "./pots";
-import { addPlayerToTrip, attachPlayerRegistration, createTrip, deleteTripIfEmpty, listTripOccurrences, markTripOccurrence } from "./store";
+import { addPlayerToTrip, attachPlayerRegistration, createTrip, deleteTripIfEmpty, listTripOccurrences, markTripOccurrence, getTrip } from "./store";
+import { normalizePlayerName } from "./registration";
 import {
   listRecurringGames,
   listRegisteredPlayers,
@@ -73,6 +74,11 @@ async function ensureRecurringGamesInner(today: Date): Promise<number> {
           person.transport || "riding"
         );
         if (player) await attachPlayerRegistration(trip.id, player.id, person.ghin, person.email);
+      }
+      for (const guest of game.settings.guests || []) {
+        const current = await getTrip(trip.id);
+        if (current?.players.some((p) => normalizePlayerName(p.name) === normalizePlayerName(guest.name))) continue;
+        await addPlayerToTrip(trip.id, guest.name, guest.handicapIndex, game.teeId, guest.transport || "riding");
       }
       created++;
     } catch (e) {
