@@ -2,6 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import RegistrationForm from "./registration-form";
+import { InstallHint } from "./pwa";
+import branding from "@/lib/branding.json";
 import InviteSignup, { type InviteView } from "./invite-signup";
 import { inviteCodeFromSearch, parseInviteCode, resolveInvite } from "@/lib/invite-signup";
 import { joinGameWithCode } from "@/lib/join-code";
@@ -1769,11 +1771,13 @@ export default function Home() {
     return (
       <div className="min-h-screen flex flex-col max-w-md mx-auto bg-slate-50">
         <div className="bg-green-800 text-white px-6 py-6 text-center">
-          <h1 className="text-2xl font-bold tracking-tight">Friday Boyz Golf</h1>
+          <h1 className="text-2xl font-bold tracking-tight">{branding.name}</h1>
           <p className="text-green-100 text-sm mt-1">Start a game</p>
         </div>
 
         <div className="flex-1 p-4 space-y-5">
+          <InstallHint />
+
           <div className="bg-white rounded-xl border border-slate-200 p-4 flex items-center justify-between gap-3">
             <div className="min-w-0">
               <div className="font-semibold text-slate-800 break-words">

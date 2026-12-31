@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import type { Trip } from "@/types";
+import branding from "@/lib/branding.json";
 import { formatHandicap, parseHandicap } from "@/lib/handicaps";
 import { normalizePlayerName } from "@/lib/registration";
 import { PotInputs, moneyFieldsForGames } from "./pot-inputs";
@@ -146,10 +147,10 @@ export default function WeeklyGames({
     if (!code) return;
     const link = window.location.origin + "/?code=" + encodeURIComponent(code);
     const text = "Join " + g.name + " on " + trip.startDate + (g.teeTime ? " at " + g.teeTime : "")
-      + ". Sign-up code: " + code + ". This code is only for this week's game.";
+      + ". Sign-up code: " + code + ". This code is only for this week's game. Sign up in " + branding.name + ".";
     try {
       if (navigator.share) {
-        await navigator.share({ title: g.name, text, url: link });
+        await navigator.share({ title: branding.name + ": " + g.name, text, url: link });
         return;
       }
       await navigator.clipboard.writeText(text + " " + link);

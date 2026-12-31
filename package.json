@@ -7,7 +7,11 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "node tests/run-all.mjs"
+    "test": "node tests/run-all.mjs",
+    "generate:branding": "node scripts/generate-branding.cjs",
+    "prebuild": "node scripts/restore-branding.cjs",
+    "predev": "node scripts/restore-branding.cjs",
+    "pretest": "node scripts/restore-branding.cjs"
   },
   "dependencies": {
     "next": "16.4.6",

@@ -43,3 +43,40 @@ html[data-invite-pending]::after {
   background: #f8fafc;
   color: #475569;
 }
+
+/* Keep content clear of notches, status bars, and the home indicator. */
+html {
+  background: var(--background);
+}
+
+body {
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-left: env(safe-area-inset-left, 0px);
+}
+
+body::before {
+  content: "";
+  position: fixed;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: env(safe-area-inset-top, 0px);
+  background: var(--primary);
+  z-index: 40;
+  pointer-events: none;
+}
+
+.sticky.top-0 {
+  top: env(safe-area-inset-top, 0px);
+}
+
+.pwa-update {
+  bottom: calc(1rem + env(safe-area-inset-bottom, 0px));
+}
+
+html[data-invite-pending]::after {
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+    env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+}
