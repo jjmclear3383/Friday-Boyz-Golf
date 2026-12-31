@@ -6,9 +6,10 @@ import { calculateCourseHandicap, generateInviteCode, normalizeNassauMatches, no
 import { supabase, isSupabaseConfigured } from "./supabase";
 import {
   isRegistrationEntry, readRegistrations, registrationEntries,
-  normalizePlayerName, validateRegistration,
+  normalizePlayerName, validateRegistration, SAVED_PROFILE_KEY,
   type RegistrationMap, type RegistrationProfile,
 } from "./registration";
+import { findProfilePlayer, loadSavedProfile, type DeviceProfile } from "./registration";
 
 const STORAGE_KEY = "friday-boyz-golf-trips";
 
@@ -889,4 +890,95 @@ export async function registerPlayer(
     return { ok: false, error: failure };
   }
   return { ok: true, playerId };
+}
+
+// ---------- home-screen device profile -> game ----------
+export type ProfileAttachment = {
+  playerId: string | null;
+  changed: boolean;
+  error?: string;
+};
+
+let attachmentQueue: Promise<unknown> = Promise.resolve();
+
+// Serialize writes so opening a game and picking a player cannot overlap.
+export function attachSavedProfile(
+  tripId: string,
+  options: { playerId?: string; previousIdentity?: string } = {}
+): Promise<ProfileAttachment> {
+  const run = async (): Promise<ProfileAttachment> => {
+    try {
+      const saved = loadSavedProfile() as DeviceProfile | null;
+      if (!saved || validateRegistration(saved)) return { playerId: null, changed: false };
+
+      const trip = await getTrip(tripId);
+      if (!trip) return { playerId: null, changed: false, error: "Could not load this game." };
+
+      let player = findProfilePlayer(trip.players, saved, tripId);
+      if (!player && options.previousIdentity) {
+        // Recognize the player this device registered with the previous in-game form.
+        const previous = trip.players.find((p) => p.id === options.previousIdentity);
+        if (previous?.registered && previous.ghin === saved.ghin) player = previous;
+      }
+      if (options.playerId) {
+        const picked = trip.players.find((p) => p.id === options.playerId);
+        if (!picked) return { playerId: null, changed: false };
+        if (player?.id !== picked.id) {
+          if (picked.registered && picked.ghin === saved.ghin) player = picked;
+          else return { playerId: null, changed: false };
+        }
+      }
+      if (!player) return { playerId: null, changed: false };
+
+      const id = player.id;
+      let changed = false;
+      if (!isSupabaseConfigured) {
+        // Re-read and write without awaiting, to keep the local update together.
+        const trips = loadTripsLocal() as LocalTrip[];
+        const local = trips.find((t) => t.id === tripId);
+        const p = local?.players.find((x) => x.id === id);
+        if (!local || !p) return { playerId: null, changed: false };
+        const existing = local.registrations?.[id];
+        if (!existing || existing.ghin !== saved.ghin || existing.email !== saved.email) {
+          local.registrations = {
+            ...(local.registrations || {}),
+            [id]: { ghin: saved.ghin, email: saved.email },
+          };
+          p.ghin = saved.ghin;
+          p.registered = true;
+          saveTripsLocal(trips);
+          changed = true;
+        }
+      } else {
+        const { data: row, error } = await supabase.from("trips").select("teams").eq("id", tripId).single();
+        if (error || !row) throw new Error("Could not read game registration.");
+        const registrations = readRegistrations(row.teams);
+        const existing = registrations[id];
+        if (!existing || existing.ghin !== saved.ghin || existing.email !== saved.email) {
+          registrations[id] = { ghin: saved.ghin, email: saved.email };
+          const split = splitTeamsAndGroups(row.teams);
+          const { error: writeError } = await supabase
+            .from("trips")
+            .update({ teams: joinTeamsAndGroups(split.teams, split.scoreGroups, registrations) })
+            .eq("id", tripId);
+          if (writeError) throw new Error("Could not save game registration.");
+          changed = true;
+        }
+      }
+
+      const latest = loadSavedProfile() as DeviceProfile | null;
+      if (latest && latest.linkedPlayers?.[tripId] !== id) {
+        localStorage.setItem(
+          SAVED_PROFILE_KEY,
+          JSON.stringify({ ...latest, linkedPlayers: { ...(latest.linkedPlayers || {}), [tripId]: id } })
+        );
+      }
+      return { playerId: id, changed };
+    } catch {
+      return { playerId: null, changed: false, error: "Could not save your profile to this game. It will be retried when you open the game again." };
+    }
+  };
+  const result = attachmentQueue.then(run, run);
+  attachmentQueue = result.catch(() => undefined);
+  return result;
 }

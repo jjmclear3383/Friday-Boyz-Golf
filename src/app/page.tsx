@@ -20,7 +20,10 @@ import {
   saveNassauMatches,
   saveScoreGroups,
   clearAllTrips,
+  attachSavedProfile,
 } from "@/lib/store";
+import { findProfilePlayer, loadSavedProfile, normalizePlayerName, type DeviceProfile } from "@/lib/registration";
+import { isGameCompleted } from "@/lib/game-status";
 import { isSupabaseConfigured } from "@/lib/supabase";
 import { netScore } from "@/lib/handicaps";
 import {
@@ -130,7 +133,10 @@ export default function Home() {
   // "Who are you?" per trip, remembered on this device (tripId -> playerId)
   const [meByTrip, setMeByTrip] = useState<Record<string, string>>({});
   const [switchingMe, setSwitchingMe] = useState(false);
-  const [registrationView, setRegistrationView] = useState<{ returnTo: Screen; editPlayerId?: string; initialPlayerId?: string } | null>(null);
+  const [registrationOpen, setRegistrationOpen] = useState(false);
+  const [deviceProfile, setDeviceProfile] = useState<DeviceProfile | null>(null);
+  const [showPastGames, setShowPastGames] = useState(false);
+  const [homeToday, setHomeToday] = useState("");
 
   // Nassau match builder state (shared by game setup and the Nassau screen)
   const [editingMatchId, setEditingMatchId] = useState<string | null>(null);
@@ -146,6 +152,8 @@ export default function Home() {
   }, []);
 
   useEffect(() => {
+    setDeviceProfile(loadSavedProfile());
+    setHomeToday(localToday());
     try {
       const raw = localStorage.getItem(ME_STORAGE_KEY);
       if (raw) setMeByTrip(JSON.parse(raw) || {});
@@ -166,6 +174,14 @@ export default function Home() {
     setTrips(list);
   };
 
+  useEffect(() => {
+    if (screen !== "home") return;
+    const update = () => setHomeToday(localToday());
+    update();
+    const timer = window.setInterval(update, 60_000);
+    return () => window.clearInterval(timer);
+  }, [screen]);
+
   const [currentTrip, setCurrentTrip] = useState<Trip | null>(null);
 
   useEffect(() => {
@@ -175,6 +191,54 @@ export default function Home() {
     }
     getTrip(currentTripId).then((t) => setCurrentTrip(t || null));
   }, [currentTripId, trips]);
+
+  const readIdentity = (tripId: string): string | undefined => {
+    try {
+      const raw = JSON.parse(localStorage.getItem(ME_STORAGE_KEY) || "{}");
+      return raw && typeof raw[tripId] === "string" ? raw[tripId] : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+
+  const selectIdentity = (tripId: string, playerId: string | null) => {
+    let current: Record<string, string> = meByTrip;
+    try {
+      current = JSON.parse(localStorage.getItem(ME_STORAGE_KEY) || "{}") || {};
+    } catch {
+      // Use in-memory identity if storage is unavailable.
+    }
+    const next = { ...current };
+    if (playerId) next[tripId] = playerId;
+    else delete next[tripId];
+    try {
+      localStorage.setItem(ME_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore storage errors.
+    }
+    setMeByTrip(next);
+  };
+
+  const syncDeviceProfile = async (
+    tripId: string,
+    options: { playerId?: string; setIdentity?: boolean } = {}
+  ) => {
+    if (!loadSavedProfile()) return;
+    const previousIdentity = readIdentity(tripId) || meByTrip[tripId];
+    const result = await attachSavedProfile(tripId, { playerId: options.playerId, previousIdentity });
+    if (result.error) console.error(result.error);
+    if (result.playerId && options.setIdentity !== false) {
+      const latestIdentity = readIdentity(tripId) || previousIdentity;
+      if (options.setIdentity || !latestIdentity) selectIdentity(tripId, result.playerId);
+    }
+    if (result.changed) {
+      const updated = await getTrip(tripId);
+      if (updated) {
+        setCurrentTrip((prev) => (prev && prev.id === tripId ? updated : prev));
+        setTrips((prev) => prev.map((t) => (t.id === tripId ? updated : t)));
+      }
+    }
+  };
 
   const handleCreateTrip = async () => {
     if (!tripName.trim()) return alert("Please enter a game name");
@@ -237,9 +301,19 @@ export default function Home() {
     const joinTeeId = joinCourse.tees.some((t) => t.id === joinTee)
       ? joinTee
       : currentTrip?.selectedTeeId || joinCourse.tees[0].id;
-    const player = await addPlayerToTrip(currentTripId, joinName.trim(), idx, joinTeeId, joinTransport);
+    const saved = loadSavedProfile();
+    const existingSelf = saved && normalizePlayerName(saved.fullName) === normalizePlayerName(joinName)
+      ? currentTrip?.players.filter((pl) => normalizePlayerName(pl.name) === normalizePlayerName(saved.fullName))
+      : undefined;
+    // Joining with the registered name reuses the existing player and keeps their scores.
+    const player = existingSelf?.length === 1 && currentTrip?.id === currentTripId
+      ? existingSelf[0]
+      : await addPlayerToTrip(currentTripId, joinName.trim(), idx, joinTeeId, joinTransport);
     if (player) {
       setCurrentPlayerId(player.id);
+      if (saved && normalizePlayerName(saved.fullName) === normalizePlayerName(player.name)) {
+        await syncDeviceProfile(currentTripId, { playerId: player.id, setIdentity: true });
+      }
       setJoinName("");
       setJoinIndex("");
       setJoinTee("long");
@@ -279,6 +353,7 @@ export default function Home() {
     if (!ok) return alert("Could not save the player. Please try again.");
     setEditingPlayerId(null);
     await refreshTrips();
+    void syncDeviceProfile(currentTripId);
   };
 
   const handleRemovePlayer = async (p: { id: string; name: string }) => {
@@ -1395,18 +1470,9 @@ export default function Home() {
   };
 
   const setMeForTrip = (tripId: string, playerId: string | null) => {
-    setMeByTrip((prev) => {
-      const next = { ...prev };
-      if (playerId) next[tripId] = playerId;
-      else delete next[tripId];
-      try {
-        localStorage.setItem(ME_STORAGE_KEY, JSON.stringify(next));
-      } catch {
-        // ignore storage errors
-      }
-      return next;
-    });
+    selectIdentity(tripId, playerId);
     setSwitchingMe(false);
+    if (playerId) void syncDeviceProfile(tripId, { playerId });
   };
 
   // Save a typed hole score. Empty clears it; otherwise only whole numbers 1-15.
@@ -1436,6 +1502,7 @@ export default function Home() {
     setCurrentTripId(trip.id);
     setJoinInviteCode("");
     setScreen("join-trip");
+    void syncDeviceProfile(trip.id);
   };
 
   const openTrip = (id: string) => {
@@ -1443,15 +1510,7 @@ export default function Home() {
     setEditingMatchId(null);
     setCurrentTripId(id);
     setScreen("dashboard");
-  };
-
-  const openRegistrationForMe = (returnTo: Screen) => {
-    const p = currentTrip?.players.find((pl) => pl.id === meByTrip[currentTrip.id]);
-    if (p?.registered) {
-      setRegistrationView({ returnTo, editPlayerId: p.id });
-    } else {
-      setRegistrationView({ returnTo, initialPlayerId: p?.id });
-    }
+    void syncDeviceProfile(id);
   };
 
   const Header = ({ title, onBack }: { title: string; onBack?: () => void }) => (
@@ -1465,29 +1524,27 @@ export default function Home() {
     </div>
   );
 
-  if (registrationView && currentTrip) {
-    const closeRegistration = () => {
-      setScreen(registrationView.returnTo);
-      setRegistrationView(null);
-    };
+  if (registrationOpen && screen === "home") {
     return (
       <RegistrationForm
-        trip={currentTrip}
-        editPlayerId={registrationView.editPlayerId}
-        initialPlayerId={registrationView.initialPlayerId}
-        onCancel={closeRegistration}
-        onSaved={async (playerId) => {
-          const next = { ...meByTrip, [currentTrip.id]: playerId };
-          setMeByTrip(next);
-          try {
-            localStorage.setItem(ME_STORAGE_KEY, JSON.stringify(next));
-          } catch {
-            // Ignore storage errors, as the identity picker does.
-          }
-          setCurrentPlayerId(playerId);
-          setSwitchingMe(false);
-          await refreshTrips();
-          closeRegistration();
+        onCancel={() => setRegistrationOpen(false)}
+        onSaved={(profile) => {
+          setDeviceProfile(profile);
+          setRegistrationOpen(false);
+          setScreen("home");
+          // Update current and upcoming games where this player already exists.
+          void (async () => {
+            let changed = false;
+            for (const trip of trips) {
+              if (isGameCompleted(trip)) continue;
+              const previousIdentity = readIdentity(trip.id) || meByTrip[trip.id];
+              if (!findProfilePlayer(trip.players, profile, trip.id) && !previousIdentity) continue;
+              const result = await attachSavedProfile(trip.id, { previousIdentity });
+              if (result.error) console.error(result.error);
+              if (result.changed) changed = true;
+            }
+            if (changed) await refreshTrips();
+          })();
         }}
       />
     );
@@ -1503,6 +1560,34 @@ export default function Home() {
         </div>
 
         <div className="flex-1 p-4 space-y-5">
+          <div className="bg-white rounded-xl border border-slate-200 p-4 flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="font-semibold text-slate-800 break-words">
+                {deviceProfile ? deviceProfile.fullName : "New here?"}
+              </div>
+              <p className="text-xs text-slate-500 mt-0.5">
+                {deviceProfile ? "GHIN " + deviceProfile.ghin : "Save your name, GHIN number, and email on this device."}
+              </p>
+            </div>
+            {deviceProfile ? (
+              <button
+                type="button"
+                onClick={() => setRegistrationOpen(true)}
+                className="shrink-0 border border-green-700 text-green-700 font-semibold px-4 py-2 rounded-lg text-sm"
+              >
+                My Profile
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setRegistrationOpen(true)}
+                className="shrink-0 bg-green-700 text-white font-semibold px-4 py-2 rounded-lg text-sm"
+              >
+                Register
+              </button>
+            )}
+          </div>
+
           {/* Quick Create */}
           <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-4">
             <div>
@@ -1727,18 +1812,23 @@ export default function Home() {
                 Your Games
               </h2>
               <div className="space-y-2">
-                {trips.map((t) => (
-                  <button
-                    key={t.id}
-                    onClick={() => openTrip(t.id)}
-                    className="w-full text-left bg-white rounded-xl p-4 shadow-sm border border-slate-100"
-                  >
-                    <div className="font-semibold text-slate-800">{t.name}</div>
-                    <div className="text-sm text-slate-500 mt-1">
-                      {t.startDate} – {t.endDate} · {t.players.length} players
-                    </div>
-                  </button>
-                ))}
+                {trips
+                  .filter((t) => !homeToday || !isGameCompleted(t, homeToday))
+                  .map((t) => (
+                    <button
+                      key={t.id}
+                      onClick={() => openTrip(t.id)}
+                      className="w-full text-left bg-white rounded-xl p-4 shadow-sm border border-slate-100"
+                    >
+                      <div className="font-semibold text-slate-800">{t.name}</div>
+                      <div className="text-sm text-slate-500 mt-1">
+                        {t.startDate} – {t.endDate} · {t.players.length} players
+                      </div>
+                    </button>
+                  ))}
+                {homeToday && trips.every((t) => isGameCompleted(t, homeToday)) && (
+                  <p className="text-sm text-slate-500">No current or upcoming games.</p>
+                )}
               </div>
             </div>
           )}
@@ -1782,6 +1872,36 @@ export default function Home() {
                 >
                   Clear all local games
                 </button>
+              )}
+            </div>
+          )}
+          {homeToday && trips.some((t) => isGameCompleted(t, homeToday)) && (
+            <div className="text-center">
+              <button
+                type="button"
+                aria-expanded={showPastGames}
+                onClick={() => setShowPastGames((v) => !v)}
+                className="text-xs text-slate-500 underline py-2 px-3"
+              >
+                {showPastGames ? "Hide past games" : "Show past games"}
+              </button>
+              {showPastGames && (
+                <div className="mt-2 space-y-2">
+                  {trips
+                    .filter((t) => isGameCompleted(t, homeToday))
+                    .map((t) => (
+                      <button
+                        key={t.id}
+                        onClick={() => openTrip(t.id)}
+                        className="w-full text-left bg-white rounded-xl p-4 shadow-sm border border-slate-100"
+                      >
+                        <div className="font-semibold text-slate-800">{t.name}</div>
+                        <div className="text-sm text-slate-500 mt-1">
+                          {t.startDate} – {t.endDate} · {t.players.length} players
+                        </div>
+                      </button>
+                    ))}
+                </div>
               )}
             </div>
           )}
@@ -2129,6 +2249,19 @@ export default function Home() {
           {/* Add player form */}
           <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-4">
             <h2 className="font-semibold text-slate-700">Add a Player</h2>
+            {deviceProfile && !findProfilePlayer(currentTrip.players, deviceProfile, currentTrip.id) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setJoinName(deviceProfile.fullName);
+                  if (typeof deviceProfile.handicapIndex === "number") setJoinIndex(formatHandicap(deviceProfile.handicapIndex));
+                  if (deviceProfile.transport) setJoinTransport(deviceProfile.transport);
+                }}
+                className="w-full border border-green-200 text-green-700 font-medium py-2 rounded-lg text-sm"
+              >
+                Use my name ({deviceProfile.fullName})
+              </button>
+            )}
             <div>
               <label className="block text-sm font-medium text-slate-700 mb-1">Name</label>
               <input
@@ -2345,22 +2478,6 @@ export default function Home() {
                     <option value="">Pick yourself</option>
                     {currentTrip.players.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
                   </select>
-                  {me ? (
-                    <button
-                      type="button"
-                      onClick={() => openRegistrationForMe("dashboard")}
-                      className="w-full text-left text-sm text-green-700 font-medium py-1"
-                    >
-                      {me.registered ? "My Profile" : "Complete my profile"}
-                    </button>
-                  ) : null}
-                  <button
-                    type="button"
-                    onClick={() => setRegistrationView({ returnTo: "dashboard" })}
-                    className="w-full text-left text-sm text-green-700 font-medium py-1"
-                  >
-                    New here? Register
-                  </button>
                 </>
               );
             })()}
@@ -2546,13 +2663,6 @@ export default function Home() {
               <div className="flex items-center gap-3 shrink-0">
                 <button
                   type="button"
-                  onClick={() => openRegistrationForMe("score-entry")}
-                  className="text-green-700 font-medium text-sm py-1"
-                >
-                  {me.registered ? "Profile" : "Complete profile"}
-                </button>
-                <button
-                  type="button"
                   onClick={() => setSwitchingMe(true)}
                   className="text-green-700 font-medium text-sm py-1"
                 >
@@ -2588,18 +2698,6 @@ export default function Home() {
                     </button>
                   );
                 })}
-              </div>
-              <div className="border-t border-slate-100 pt-3 space-y-2">
-                <button
-                  type="button"
-                  onClick={() => setRegistrationView({ returnTo: "score-entry" })}
-                  className="w-full border border-green-200 text-green-700 font-medium py-2.5 rounded-lg bg-white"
-                >
-                  New here? Register
-                </button>
-                <p className="text-xs text-slate-500 text-center">
-                  Already on the list? Register and choose your name to add your GHIN and email.
-                </p>
               </div>
               {me && switchingMe && (
                 <button
