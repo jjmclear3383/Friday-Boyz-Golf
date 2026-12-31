@@ -1016,6 +1016,11 @@ export function attachSavedProfile(
       }
       if (!player) return { playerId: null, changed: false };
 
+      // Keep the GHIN choice the player made on this game's invitation form.
+      if (saved.customInvitePlayers?.[tripId] === player.id) {
+        return { playerId: player.id, changed: false };
+      }
+
       const id = player.id;
       let changed = false;
       if (!isSupabaseConfigured) {

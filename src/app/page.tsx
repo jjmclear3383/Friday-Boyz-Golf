@@ -1,7 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import RegistrationForm from "./registration-form";
+import InviteSignup, { type InviteView } from "./invite-signup";
+import { inviteCodeFromSearch, parseInviteCode, resolveInvite } from "@/lib/invite-signup";
 import { joinGameWithCode } from "@/lib/join-code";
 import BuddyPicker from "./buddy-picker";
 import WeeklyGames from "./weekly-games";
@@ -92,6 +94,8 @@ function StrokeMarker({ strokes, compact = false }: { strokes: number; compact?:
 
 export default function Home() {
   const [screen, setScreen] = useState<Screen>("home");
+  const [inviteView, setInviteView] = useState<InviteView | null>(null);
+  const [inviteError, setInviteError] = useState("");
   const [trips, setTrips] = useState<Trip[]>([]);
   const [currentTripId, setCurrentTripId] = useState<string | null>(null);
   const [currentPlayerId, setCurrentPlayerId] = useState<string | null>(null);
@@ -176,7 +180,6 @@ export default function Home() {
   const [directory, setDirectory] = useState<RegisteredPlayer[]>([]);
   const [weeklyGames, setWeeklyGames] = useState<RecurringGame[]>([]);
   const [pendingBuddy, setPendingBuddy] = useState<RegisteredPlayer | null>(null);
-  const [initialLoadDone, setInitialLoadDone] = useState(false);
 
   const refreshDirectory = async () => {
     setDirectory(await listRegisteredPlayers());
@@ -192,10 +195,7 @@ export default function Home() {
       setDeviceProfile(loadSavedProfile());
       await refreshDirectory();
       const list = await loadTrips();
-      if (!cancelled) {
-        setTrips(list);
-        setInitialLoadDone(true);
-      }
+      if (!cancelled) setTrips(list);
     })();
     return () => {
       cancelled = true;
@@ -1578,10 +1578,57 @@ export default function Home() {
   };
 
   const handleJoinByCode = async () => {
-    const code = joinInviteCode.trim().toUpperCase();
-    if (!code) return alert("Enter an invite code");
-    await joinWithCode(code);
+    setInviteError("");
+    const code = parseInviteCode(joinInviteCode);
+    if (!code) {
+      setInviteError(joinInviteCode.trim() ? "This invite code is invalid or has expired. Check the code or ask the organizer for this week's code." : "Enter an invite code.");
+      return;
+    }
+    await openInvite(code, false);
   };
+
+  const inviteRequest = useRef(0);
+  const openInvite = async (input: string, fromLink: boolean) => {
+    const request = ++inviteRequest.current;
+    if (fromLink) setInviteView({ kind: "loading" });
+    try {
+      const result = await resolveInvite(input);
+      if (request !== inviteRequest.current) return;
+      if (result.kind === "invalid" || result.kind === "expired") {
+        if (fromLink) setInviteView({ kind: "error", message: result.message });
+        else setInviteError(result.message);
+        return;
+      }
+      if (result.kind === "legacy") {
+        setInviteView(null);
+        if (fromLink) {
+          clearInviteUrl();
+          document.documentElement.removeAttribute("data-invite-pending");
+        }
+        await joinWithCode(result.trip.inviteCode || parseInviteCode(input));
+        return;
+      }
+      setCurrentTripId(result.context.trip.id);
+      setCurrentPlayerId(result.kind === "already" ? result.player.id : "");
+      setJoinInviteCode("");
+      if (result.kind === "already") {
+        selectIdentity(result.context.trip.id, result.player.id);
+        setInviteView({ kind: "confirmed", context: result.context, player: result.player, already: true });
+      } else {
+        setInviteView(result);
+      }
+      window.scrollTo(0, 0);
+    } catch {
+      if (request !== inviteRequest.current) return;
+      const message = "Could not open this invitation. Please try again.";
+      if (fromLink) setInviteView({ kind: "error", message, retryCode: input });
+      else setInviteError(message);
+    }
+  };
+
+  useEffect(() => {
+    if (inviteView) document.documentElement.removeAttribute("data-invite-pending");
+  }, [inviteView]);
 
   const joinWithCode = async (code: string) => {
     try {
@@ -1621,16 +1668,15 @@ export default function Home() {
   };
 
   useEffect(() => {
-    if (!initialLoadDone) return;
-    const url = new URL(window.location.href);
-    const code = url.searchParams.get("code");
-    if (!code || !code.trim()) return;
-    url.searchParams.delete("code");
-    window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
-    void joinWithCode(code.trim().toUpperCase());
-    // Run once after the initial load.
+    const code = inviteCodeFromSearch(window.location.search);
+    if (!code) {
+      document.documentElement.removeAttribute("data-invite-pending");
+      return;
+    }
+    void openInvite(code, true);
+    // Open the shared invitation immediately.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialLoadDone]);
+  }, []);
 
   const openTrip = (id: string) => {
     setEditingPlayerId(null);
@@ -1650,6 +1696,46 @@ export default function Home() {
       <h1 className="text-lg font-bold text-slate-800 flex-1">{title}</h1>
     </div>
   );
+
+  const clearInviteUrl = () => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.has("code")) {
+      url.searchParams.delete("code");
+      window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
+    }
+  };
+
+  if (inviteView) {
+    return (
+      <InviteSignup
+        view={inviteView}
+        onConfirmed={(view) => {
+          setCurrentTripId(view.context.trip.id);
+          setCurrentPlayerId(view.player.id);
+          selectIdentity(view.context.trip.id, view.player.id);
+          setCurrentTrip(view.context.trip);
+          setInviteView(view);
+          window.scrollTo(0, 0);
+          void refreshTrips();
+        }}
+        onGoToGame={(tripId, playerId) => {
+          clearInviteUrl();
+          selectIdentity(tripId, playerId);
+          setCurrentPlayerId(playerId);
+          setInviteView(null);
+          openTrip(tripId);
+        }}
+        onHome={() => {
+          clearInviteUrl();
+          inviteRequest.current++;
+          setInviteView(null);
+          setScreen("home");
+          void refreshTrips();
+        }}
+        onRetry={(code) => void openInvite(code, true)}
+      />
+    );
+  }
 
   if (registrationOpen && screen === "home") {
     return (
@@ -1977,8 +2063,13 @@ export default function Home() {
             <div className="flex gap-2">
               <input
                 type="text"
+                aria-label="Invite code"
+                aria-invalid={!!inviteError}
                 value={joinInviteCode}
-                onChange={(e) => setJoinInviteCode(e.target.value.toUpperCase())}
+                onChange={(e) => {
+                  setJoinInviteCode(/[/?&=]/.test(e.target.value) ? e.target.value : e.target.value.toUpperCase());
+                  setInviteError("");
+                }}
                 placeholder="e.g. ABC123"
                 className="flex-1 border border-slate-300 rounded-lg px-3 py-3 text-base uppercase tracking-widest"
               />
@@ -1989,6 +2080,7 @@ export default function Home() {
                 Join
               </button>
             </div>
+            {inviteError && <p role="alert" className="text-sm text-red-600 mt-2">{inviteError}</p>}
           </div>
 
           {!isSupabaseConfigured && (
